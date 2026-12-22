@@ -453,7 +453,7 @@ seller_name: product.seller_name || null,
         </section>
          <SellerRatingForm
   productId={product.id}
-  sellerId={product.seller_id}
+ sellerId={product.seller_id ?? ""}
 />
 
 <section className="similar clay">

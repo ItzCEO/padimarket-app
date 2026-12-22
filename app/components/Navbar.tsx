@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import NotificationBell from "@/components/NotificationBell";
+import NotificationBell from "./NotificationBell";
 
 export default function Navbar() {
   return (
@@ -12,9 +12,7 @@ export default function Navbar() {
             ❤️
           </Link>
 
-          <Link href="/notifications" className="nav-icon">
-            🔔
-          </Link>
+          <NotificationBell />
 
           <a href="/help">Help</a>
         </nav>

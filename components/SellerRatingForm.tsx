@@ -75,7 +75,7 @@ export default function SellerRatingForm({
     details: insertError.details,
     hint: insertError.hint,
     code: insertError.code,
-    status: insertError.status,
+    status: insertError.code,
   };
 
   console.error("Review insert error:", errorInfo);
