@@ -58,6 +58,7 @@ export default function LoginPage() {
 
       if (data.session && data.user) {
         localStorage.setItem("access_token", data.session.access_token);
+        localStorage.setItem("last_active", Date.now().toString());
 
         const accountType = data.user.user_metadata?.account_type;
 

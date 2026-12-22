@@ -85,6 +85,7 @@ export default function SignUpPage() {
       }
 
       if (data.user) {
+        localStorage.setItem("last_active", Date.now().toString());
         setSuccess(true);
       }
     } catch (signUpError) {

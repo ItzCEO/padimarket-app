@@ -31,6 +31,8 @@ function ChatContent() {
 
   const [product, setProduct] = useState<Product | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
+  const [otherUserId, setOtherUserId] = useState<string | null>(null);
+  const [otherUserName, setOtherUserName] = useState<string>("Other user");
   const [messages, setMessages] = useState<Message[]>([]);
   const [newMessage, setNewMessage] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -54,7 +56,52 @@ function ChatContent() {
       return;
     }
 
-    setMessages(data ?? []);
+    const allMessages = (data ?? []) as Message[];
+
+    const isSeller = product.seller_id === userId;
+
+    let counterpartId: string | null = null;
+
+    if (isSeller) {
+      const buyerMessage = allMessages.find(
+        (message) =>
+          message.sender_id !== userId && message.receiver_id === userId
+      );
+
+      counterpartId = buyerMessage?.sender_id ?? null;
+    } else {
+      counterpartId = product.seller_id;
+    }
+
+    if (!counterpartId) {
+      setMessages([]);
+      return;
+    }
+
+    setOtherUserId(counterpartId);
+
+    const conversationMessages = allMessages.filter(
+      (message) =>
+        (message.sender_id === userId &&
+          message.receiver_id === counterpartId) ||
+        (message.sender_id === counterpartId &&
+          message.receiver_id === userId)
+    );
+
+    setMessages(conversationMessages);
+
+    if (isSeller) {
+      const { data: buyerName } = await supabase.rpc(
+        "get_user_display_name",
+        {
+          user_id: counterpartId,
+        }
+      );
+
+      setOtherUserName(buyerName || "Buyer");
+    } else {
+      setOtherUserName(product.seller_name || "Seller");
+    }
   }, [productId, product, userId, supabase]);
 
   useEffect(() => {
@@ -98,8 +145,13 @@ function ChatContent() {
   }, [messages]);
 
   async function handleSend() {
-    if (!userId || !product?.seller_id) return;
+    if (!userId || !product || !otherUserId) return;
     if (!newMessage.trim() && !selectedFile) return;
+
+    if (otherUserId === userId) {
+      setError("You cannot send a message to yourself.");
+      return;
+    }
 
     setSending(true);
     setError(null);
@@ -133,7 +185,7 @@ function ChatContent() {
       const { error: insertError } = await supabase.from("messages").insert({
         product_id: productId,
         sender_id: userId,
-        receiver_id: product.seller_id,
+        receiver_id: otherUserId,
         body: newMessage.trim() || null,
         attachment_url: attachmentUrl,
         attachment_type: attachmentType,
@@ -183,7 +235,7 @@ function ChatContent() {
         }}
       >
         <Link
-          href="/"
+          href="/messages"
           style={{
             textDecoration: "none",
             background: "#0b9e77",
@@ -194,11 +246,11 @@ function ChatContent() {
             fontSize: 14,
           }}
         >
-          ← Back home
+          ← Messages
         </Link>
 
         <div>
-          <strong>{product?.seller_name || "Seller"}</strong>
+          <strong>{otherUserName}</strong>
           <p style={{ margin: 0, fontSize: 12, color: "var(--pm-muted)" }}>
             {product?.title}
           </p>
@@ -231,6 +283,10 @@ function ChatContent() {
                 boxShadow: "var(--pm-shadow)",
               }}
             >
+              <strong style={{ fontSize: 12, opacity: 0.8 }}>
+                {isMine ? "You" : otherUserName}
+              </strong>
+
               {message.attachment_type === "image" &&
                 message.attachment_url && (
                   <img
@@ -309,7 +365,7 @@ function ChatContent() {
           <input
             value={newMessage}
             onChange={(event) => setNewMessage(event.target.value)}
-            placeholder="Type a message"
+            placeholder={`Message ${otherUserName}`}
             style={{
               flex: 1,
               padding: "12px 16px",

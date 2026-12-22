@@ -8,7 +8,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { createSupabaseClient } from "@/lib/supabase-client";
 import { Suspense } from "react";
-
+import SellerRatingForm from "@/components/SellerRatingForm";
 
 type Product = {
   id: string;
@@ -394,7 +394,7 @@ setSimilarProducts(nearbyItems);
     <div className="seller-avatar" aria-hidden="true">
       {(product.seller_name || "P").charAt(0)}
     </div>
-
+   
     <div>
       <strong>{product.seller_name || "PadiMarket seller"}</strong>
       <span>PadiMarket seller</span>
@@ -451,7 +451,10 @@ seller_name: product.seller_name || null,
             </div>
           </div>
         </section>
-
+         <SellerRatingForm
+  productId={product.id}
+  sellerId={product.seller_id}
+/>
 
 <section className="similar clay">
   <h2>Similar items nearby</h2>

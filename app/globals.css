@@ -1693,3 +1693,58 @@ h4 {
 .category {
   font-family: var(--font-heading);
 }
+.pro-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 26px;
+  border-radius: 24px;
+  background: linear-gradient(
+    135deg,
+    rgba(23, 211, 154, 0.14),
+    rgba(23, 211, 154, 0.04)
+  );
+  border: 1px solid rgba(23, 211, 154, 0.28);
+}
+
+.pro-banner-copy {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.pro-banner h2 {
+  margin: 0 0 6px;
+  font-size: 22px;
+}
+
+.pro-banner p {
+  margin: 0;
+  color: var(--pm-muted);
+  font-size: 15px;
+  max-width: 520px;
+}
+
+.pro-badge {
+  width: 48px;
+  height: 48px;
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(23, 211, 154, 0.18);
+  color: #0b9e77;
+  font-size: 22px;
+  font-weight: 800;
+}
+
+@media (max-width: 720px) {
+  .pro-banner {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+.nav-icon {
+  position: relative;
+}

@@ -27,6 +27,8 @@ export default function SellerDashboardPage() {
   const [listings, setListings] = useState<Listing[]>([]);
   const [markingSoldOut, setMarkingSoldOut] = useState<string | null>(null);
   const [message, setMessage] = useState("");
+  const [isProUser, setIsProUser] = useState(false);
+const [proExpiresAt, setProExpiresAt] = useState<string | null>(null);
 
 
   useEffect(() => {
@@ -81,6 +83,22 @@ export default function SellerDashboardPage() {
       } else {
         setListings(products || []);
       }
+      try {
+  const proResponse = await fetch("/api/pro/status", {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  const proData = await proResponse.json();
+
+  if (proResponse.ok) {
+    setIsProUser(proData.isPro);
+    setProExpiresAt(proData.expires_at);
+  }
+} catch (proError) {
+  console.error("Could not check Pro status:", proError);
+}
 
 
       setLoading(false);
@@ -308,6 +326,92 @@ export default function SellerDashboardPage() {
               {statusText[verificationStatus]}
             </strong>
           </p>
+          <div style={{ ...card, marginBottom: 20 }}>
+  {isProUser ? (
+    <>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 10,
+          marginBottom: 8,
+        }}
+      >
+        <span style={{ fontSize: 20 }}>★</span>
+        <strong style={{ fontSize: 18 }}>PadiMarket Pro active</strong>
+      </div>
+
+      <p
+        style={{
+          margin: 0,
+          color: "var(--pm-muted)",
+          fontSize: 14,
+          lineHeight: 1.6,
+        }}
+      >
+        You have access to Pro benefits, including 4 Boost credits monthly,
+        priority visibility, and a stronger seller profile.
+      </p>
+
+      {proExpiresAt && (
+        <p
+          style={{
+            margin: "10px 0 0",
+            color: "var(--pm-muted)",
+            fontSize: 13,
+          }}
+        >
+          Renews or expires on{" "}
+          {new Date(proExpiresAt).toLocaleDateString("en-NG", {
+            day: "numeric",
+            month: "long",
+            year: "numeric",
+          })}
+        </p>
+      )}
+    </>
+  ) : (
+    <>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 10,
+          marginBottom: 8,
+        }}
+      >
+        <span style={{ fontSize: 20 }}>★</span>
+        <strong style={{ fontSize: 18 }}>
+          Grow faster with PadiMarket Pro
+        </strong>
+      </div>
+
+      <p
+        style={{
+          margin: 0,
+          color: "var(--pm-muted)",
+          fontSize: 14,
+          lineHeight: 1.6,
+        }}
+      >
+        Get 4 Boost credits monthly, priority visibility, more listings, and a
+        stronger seller profile.
+      </p>
+
+      <Link
+        href="/"
+        style={{
+          ...pill,
+          marginTop: 16,
+          background: "#17d39a",
+          color: "#04231b",
+        }}
+      >
+        Upgrade for ₦5,000 / month
+      </Link>
+    </>
+  )}
+</div>
 
 
           {verificationStatus === "approved" ? (

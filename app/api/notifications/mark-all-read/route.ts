@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/utils/supabase/server";
 
-export async function POST() {
+async function markAllNotificationsRead() {
   const supabase = await createClient();
 
   const {
@@ -23,4 +23,12 @@ export async function POST() {
   }
 
   return NextResponse.json({ success: true });
+}
+
+export async function GET() {
+  return markAllNotificationsRead();
+}
+
+export async function POST() {
+  return markAllNotificationsRead();
 }

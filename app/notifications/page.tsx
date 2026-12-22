@@ -1,141 +1,162 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { createSupabaseClient } from "@/lib/supabase-client";
 
 type Notification = {
   id: string;
   title: string;
   body: string;
   type: string;
+  link: string | null;
   is_read: boolean;
   created_at: string;
 };
 
-function getNotificationIcon(type: string) {
-  if (type === "message") return "💬";
-  if (type === "product") return "📦";
-  if (type === "account") return "👤";
-  return "🔔";
-}
-
 export default function NotificationsPage() {
+  const router = useRouter();
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [loading, setLoading] = useState(true);
-  const [marking, setMarking] = useState(false);
-
-  const loadNotifications = useCallback(async () => {
-    setLoading(true);
-
-    const response = await fetch("/api/notifications");
-    const data = await response.json();
-
-    if (response.ok) {
-      setNotifications(data.notifications || []);
-    }
-
-    setLoading(false);
-  }, []);
 
   useEffect(() => {
+    const loadNotifications = async () => {
+      try {
+        const supabase = createSupabaseClient();
+
+        const { data: sessionData } = await supabase.auth.getSession();
+        const accessToken = sessionData?.session?.access_token;
+
+        if (!accessToken) {
+          setLoading(false);
+          return;
+        }
+
+        const response = await fetch("/api/notifications", {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        });
+
+        const data = await response.json();
+
+        if (response.ok) {
+          setNotifications(data.notifications || []);
+        }
+      } catch (error) {
+        console.error("Could not load notifications:", error);
+      } finally {
+        setLoading(false);
+      }
+    };
+
     loadNotifications();
-  }, [loadNotifications]);
+  }, []);
 
-  async function markAllAsRead() {
-    setMarking(true);
+  const markAllAsRead = async () => {
+    try {
+      const supabase = createSupabaseClient();
 
-    await fetch("/api/notifications/mark-all-read", {
-      method: "POST",
-    });
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData?.session?.access_token;
 
-    setNotifications((current) =>
-      current.map((item) => ({
-        ...item,
-        is_read: true,
-      }))
-    );
+      if (!accessToken) return;
 
-    setMarking(false);
-  }
+      await fetch("/api/notifications", {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
 
-  const unreadCount = notifications.filter(
-    (item) => !item.is_read
-  ).length;
+      setNotifications((current) =>
+        current.map((notification) => ({
+          ...notification,
+          is_read: true,
+        }))
+      );
+    } catch (error) {
+      console.error("Could not mark notifications as read:", error);
+    }
+  };
 
   return (
-    <main className="page">
-      <section className="notifications-page">
-        <header className="notifications-top">
-          <div className="notifications-title">
-            <span className="mini-label">Stay updated</span>
-            <h1>Notifications</h1>
-            <p className="muted">
-              Messages and important updates about your PadiMarket activity.
-            </p>
-          </div>
+    <main className="pm">
+      <div className="shell">
+        <button
+          onClick={() => router.back()}
+          className="pill ghost"
+          style={{
+            marginBottom: 16,
+          }}
+        >
+          ← Back
+        </button>
 
-          {unreadCount > 0 && (
-            <button
-              className="pill ghost mark-read-button"
-              onClick={markAllAsRead}
-              disabled={marking}
-            >
-              {marking ? "Marking..." : "Mark all as read"}
-            </button>
-          )}
-        </header>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            marginBottom: 20,
+          }}
+        >
+          <h1>Notifications</h1>
+
+          <button onClick={markAllAsRead} className="pill ghost">
+            Mark all as read
+          </button>
+        </div>
 
         {loading ? (
-          <div className="notifications-empty">
-            <div className="empty-icon">🔔</div>
-            <h2>Loading notifications...</h2>
-          </div>
+          <p>Loading notifications...</p>
         ) : notifications.length === 0 ? (
-          <div className="notifications-empty">
-            <div className="empty-icon">🔔</div>
-            <h2>No notifications yet</h2>
-            <p className="muted">
-              When someone messages you or something important happens, it
-              will appear here.
+          <div className="clay" style={{ padding: 20 }}>
+            <p>No notifications yet.</p>
+            <p style={{ color: "var(--pm-muted)", fontSize: 14 }}>
+              When someone messages you or something important happens,
+              it will appear here.
             </p>
-
-            <div className="empty-actions">
-              <Link href="/" className="pill primary">
-                Back to home
-              </Link>
-            </div>
           </div>
         ) : (
-          <div className="notifications-list">
-            {notifications.map((item) => (
-              <article
-                key={item.id}
-                className={`notification-item ${
-                  item.is_read ? "read" : "unread"
-                }`}
+          <div style={{ display: "grid", gap: 12 }}>
+            {notifications.map((notification) => (
+              <Link
+                key={notification.id}
+                href={notification.link || "/"}
+                style={{ textDecoration: "none" }}
               >
-                <div className="notification-icon">
-                  {getNotificationIcon(item.type)}
-                </div>
+                <div
+                  className="clay"
+                  style={{
+                    padding: 16,
+                    borderLeft: notification.is_read
+                      ? "4px solid transparent"
+                      : "4px solid #17d39a",
+                  }}
+                >
+                  <strong>{notification.title}</strong>
 
-                <div className="notification-content">
-                  <div className="notification-row">
-                    <h3>{item.title}</h3>
-                    {!item.is_read && (
-                      <span className="unread-dot"></span>
+                  <p style={{ marginTop: 6 }}>{notification.body}</p>
+
+                  <p
+                    style={{
+                      marginTop: 8,
+                      fontSize: 12,
+                      color: "var(--pm-muted)",
+                    }}
+                  >
+                    {new Date(notification.created_at).toLocaleString(
+                      "en-NG"
                     )}
-                  </div>
-
-                  <p>{item.body}</p>
-                  <span className="notification-date">
-                    {new Date(item.created_at).toLocaleString()}
-                  </span>
+                  </p>
                 </div>
-              </article>
+              </Link>
             ))}
           </div>
         )}
-      </section>
+      </div>
     </main>
   );
 }

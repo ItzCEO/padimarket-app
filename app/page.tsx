@@ -48,7 +48,9 @@ function HomeContent() {
   const searchParams = useSearchParams();
   const { theme, toggleTheme } = useTheme();
   const [notice, setNotice] = useState("");
+  const [authChecking, setAuthChecking] = useState(true);
   const [products, setProducts] = useState<Product[]>([]);
+  const [rotatedProducts, setRotatedProducts] = useState<Product[]>([]);
   const [loadingListings, setLoadingListings] = useState(true);
   const [showSettings, setShowSettings] = useState(false);
   const [showPadiIntro, setShowPadiIntro] = useState(true);
@@ -57,6 +59,11 @@ function HomeContent() {
   const [selectedLga, setSelectedLga] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("");
   const [showSellerForm, setShowSellerForm] = useState(false);
+  const [showProPopup, setShowProPopup] = useState(false);
+  const [isProUser, setIsProUser] = useState(false);
+const [proExpiresAt, setProExpiresAt] = useState<string | null>(null);
+const [isStartingProPayment, setIsStartingProPayment] = useState(false);
+const [proMessage, setProMessage] = useState("");
   const [sellerForm, setSellerForm] = useState({
     fullName: "",
     phone: "",
@@ -74,6 +81,7 @@ function HomeContent() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
 const [searchQuery, setSearchQuery] = useState("");
+const [unreadNotifications, setUnreadNotifications] = useState(0);
 const [suggestions, setSuggestions] = useState<
   { id: string; title: string; price: number }[]
 >([]);
@@ -213,7 +221,37 @@ useEffect(() => {
 
     setLoadingListings(false);
   }
+const loadUnreadNotifications = async () => {
+  try {
+    const supabase = createSupabaseClient();
 
+    const { data: sessionData } = await supabase.auth.getSession();
+    const accessToken = sessionData?.session?.access_token;
+
+    if (!accessToken) return;
+
+    const response = await fetch("/api/notifications", {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+
+    const data = await response.json();
+
+    if (response.ok) {
+      const unread = (data.notifications || []).filter(
+        (notification: any) => !notification.is_read
+      );
+
+      setUnreadNotifications(unread.length);
+    }
+  } catch (error) {
+    console.error("Could not load notification count:", error);
+  }
+};
+
+loadUnreadNotifications();
+  
   loadProducts();
 }, []);
 async function enablePushNotifications() {
@@ -470,6 +508,151 @@ console.log("SELLER FORM TOKEN:", token ? "FOUND" : "MISSING");
     }
   };
 
+const startProPayment = async () => {
+  if (!userEmail) {
+    setProMessage("Please sign in before subscribing.");
+    return;
+  }
+
+  setIsStartingProPayment(true);
+  setProMessage("");
+
+  try {
+    const response = await fetch("/api/pro/subscribe", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        email: userEmail,
+      }),
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      setProMessage(
+        data.error || "We could not start your Pro payment. Please try again."
+      );
+      return;
+    }
+
+    if (data.authorization_url) {
+      window.location.href = data.authorization_url;
+    } else {
+      setProMessage("Payment could not be started. Please try again.");
+    }
+  } catch (error) {
+    setProMessage("Something went wrong. Please try again.");
+  } finally {
+    setIsStartingProPayment(false);
+  }
+};
+useEffect(() => {
+  if (!products || products.length === 0) return;
+
+  const shuffled = [...products].sort(() => Math.random() - 0.5);
+  setRotatedProducts(shuffled);
+}, [products]);
+useEffect(() => {
+  const checkProStatus = async () => {
+    try {
+      const supabase = createSupabaseClient();
+
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData?.session?.access_token;
+
+      if (!accessToken) return;
+
+      const response = await fetch("/api/pro/status", {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
+
+      const data = await response.json();
+
+      if (response.ok) {
+        setIsProUser(data.isPro);
+        setProExpiresAt(data.expires_at);
+      }
+    } catch (error) {
+      console.error("Could not check Pro status:", error);
+    }
+  };
+
+  checkProStatus();
+}, []);
+useEffect(() => {
+  const IDLE_LIMIT_MS = 30 * 60 * 1000; // Change 30 to 60 for 1 hour
+  let isMounted = true;
+
+  async function verifySessionAndIdleTimeout() {
+    const supabase = createSupabaseClient();
+    const { data } = await supabase.auth.getSession();
+    const session = data.session;
+
+    if (!session) {
+      localStorage.removeItem("access_token");
+      localStorage.removeItem("last_active");
+      router.replace("/signup");
+      return;
+    }
+
+    const now = Date.now();
+    const storedLastActive = Number(localStorage.getItem("last_active") || "0");
+
+    if (storedLastActive && now - storedLastActive > IDLE_LIMIT_MS) {
+      await supabase.auth.signOut();
+      localStorage.removeItem("access_token");
+      localStorage.removeItem("last_active");
+      router.replace("/login");
+      return;
+    }
+
+    localStorage.setItem("last_active", now.toString());
+    if (isMounted) {
+      setAuthChecking(false);
+    }
+  }
+
+  verifySessionAndIdleTimeout();
+
+  const touchActivity = () => {
+    localStorage.setItem("last_active", Date.now().toString());
+  };
+
+  const intervalId = window.setInterval(async () => {
+    const now = Date.now();
+    const storedLastActive = Number(localStorage.getItem("last_active") || "0");
+
+    if (storedLastActive && now - storedLastActive > IDLE_LIMIT_MS) {
+      const supabase = createSupabaseClient();
+      await supabase.auth.signOut();
+      localStorage.removeItem("access_token");
+      localStorage.removeItem("last_active");
+      router.replace("/login");
+    }
+  }, 60 * 1000);
+
+  window.addEventListener("pointerdown", touchActivity);
+  window.addEventListener("keydown", touchActivity);
+
+  return () => {
+    isMounted = false;
+    window.clearInterval(intervalId);
+    window.removeEventListener("pointerdown", touchActivity);
+    window.removeEventListener("keydown", touchActivity);
+  };
+}, [router]);
+
+if (authChecking) {
+  return (
+    <main style={{ minHeight: "100vh", display: "grid", placeItems: "center" }}>
+      <p>Checking your session...</p>
+    </main>
+  );
+  }
   return (
     <main className="pm">
       {showPadiIntro && (
@@ -510,9 +693,33 @@ console.log("SELLER FORM TOKEN:", token ? "FOUND" : "MISSING");
             ❤️
           </Link>
 
-          <Link href="/notifications" className="nav-icon">
-            🔔
-          </Link>
+
+  <Link href="/notifications" className="nav-icon">
+  🔔
+
+  {unreadNotifications > 0 && (
+    <span
+      style={{
+        position: "absolute",
+        top: -6,
+        right: -10,
+        minWidth: 18,
+        height: 18,
+        borderRadius: 999,
+        background: "#ef4444",
+        color: "#ffffff",
+        fontSize: 11,
+        fontWeight: 800,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: "0 5px",
+      }}
+    >
+      {unreadNotifications}
+    </span>
+  )}
+</Link>
 
           <a href="/help">Help</a>
         </nav>
@@ -864,7 +1071,18 @@ console.log("SELLER FORM TOKEN:", token ? "FOUND" : "MISSING");
     </p>
   )}
 
-            {products
+<div
+  style={{
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 16,
+    marginBottom: 18,
+  }}
+>
+  <h2 style={{ margin: 0 }}>Fresh picks for you</h2>
+</div>
+            {rotatedProducts
               .filter((product) => {
                 const matchesCategory =
                   selectedCategory === "" ||
@@ -879,8 +1097,9 @@ console.log("SELLER FORM TOKEN:", token ? "FOUND" : "MISSING");
                 ).toLowerCase();
 
                 return productLga.includes(selectedLga.toLowerCase());
-              })
-              .map((product) => (
+               })
+  .slice(0, 8)
+  .map((product) => (
                 <Link
                   href={`/product/${makeSlug(product.title)}`}
                   key={product.id}
@@ -938,6 +1157,11 @@ console.log("SELLER FORM TOKEN:", token ? "FOUND" : "MISSING");
                 </Link>
               ))}
           </div>
+          <div style={{ textAlign: "center", marginTop: 24 }}>
+  <Link href="/listings" className="pill primary">
+    View all listings
+  </Link>
+</div>
 
           {hasMore && (
             <div className="load-more-wrapper">
@@ -972,6 +1196,58 @@ console.log("SELLER FORM TOKEN:", token ? "FOUND" : "MISSING");
             Become a seller
           </button>
         </section>
+
+        <section className="pro-banner clay">
+  <div className="pro-banner-copy">
+    <div className="pro-badge">
+      <span>★</span>
+    </div>
+
+    <div>
+      {isProUser ? (
+        <>
+          <h2>PadiMarket Pro active</h2>
+          <p>
+            You have access to Pro benefits, including 4 Boost credits
+            monthly, priority visibility, and a stronger seller profile.
+          </p>
+
+          {proExpiresAt && (
+            <p style={{ marginTop: 6, fontSize: 13, color: "var(--pm-muted)" }}>
+              Renews or expires on{" "}
+              {new Date(proExpiresAt).toLocaleDateString("en-NG", {
+                day: "numeric",
+                month: "long",
+                year: "numeric",
+              })}
+            </p>
+          )}
+        </>
+      ) : (
+        <>
+          <h2>Grow faster with PadiMarket Pro</h2>
+          <p>
+            Get 4 Boost credits monthly, priority visibility, more listings,
+            and a stronger seller profile.
+          </p>
+        </>
+      )}
+    </div>
+  </div>
+
+  {isProUser ? (
+    <button className="pill primary" disabled>
+      Pro active
+    </button>
+  ) : (
+    <button
+      className="pill primary"
+      onClick={() => setShowProPopup(true)}
+    >
+      Upgrade for ₦5,000 / month
+    </button>
+  )}
+</section>
 
         <footer className="footer">
   <div className="footer-brand">
@@ -1225,6 +1501,122 @@ console.log("SELLER FORM TOKEN:", token ? "FOUND" : "MISSING");
         </div>
       )}
 
+{showProPopup && (
+  <div
+    style={{
+      position: "fixed",
+      inset: 0,
+      background: "rgba(9, 14, 20, 0.55)",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      padding: 20,
+      zIndex: 110,
+    }}
+  >
+    <div
+      style={{
+        width: "100%",
+        maxWidth: 520,
+        background: "var(--pm-surface)",
+        borderRadius: 24,
+        padding: 24,
+        maxHeight: "90vh",
+        overflowY: "auto",
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          marginBottom: 16,
+        }}
+      >
+        <h2 style={{ margin: 0, fontSize: 22 }}>
+          Upgrade your selling experience
+        </h2>
+
+        <button
+          onClick={() => setShowProPopup(false)}
+          aria-label="Close Pro benefits"
+          style={{ fontSize: 20 }}
+        >
+          ✕
+        </button>
+      </div>
+
+      <p style={{ color: "var(--pm-muted)", marginTop: 0 }}>
+        Get more visibility, monthly Boost credits, and stronger seller tools.
+      </p>
+
+      <div
+        style={{
+          background: "rgba(23, 211, 154, 0.08)",
+          border: "1px solid rgba(23, 211, 154, 0.25)",
+          borderRadius: 18,
+          padding: 18,
+          marginBottom: 16,
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            marginBottom: 10,
+          }}
+        >
+          <strong style={{ fontSize: 18 }}>PadiMarket Pro</strong>
+          <strong style={{ fontSize: 20 }}>₦5,000 / month</strong>
+        </div>
+
+        <ul style={{ margin: 0, paddingLeft: 18, lineHeight: 1.7 }}>
+          <li>4 Boost credits every month</li>
+          <li>Boost one listing for 3 days per credit</li>
+          <li>Priority placement for your listings</li>
+          <li>More active listings</li>
+          <li>More product photos</li>
+          <li>Business profile branding</li>
+          <li>Performance insights</li>
+          <li>Visual Pro badge</li>
+          <li>Buy extra Boost credits anytime</li>
+        </ul>
+      </div>
+
+      <button
+        onClick={startProPayment}
+        disabled={isStartingProPayment}
+        style={{
+          width: "100%",
+          padding: "14px 18px",
+          borderRadius: 999,
+          background: "#17d39a",
+          color: "#04231b",
+          fontWeight: 800,
+          border: "none",
+          cursor: isStartingProPayment ? "wait" : "pointer",
+        }}
+      >
+        {isStartingProPayment
+          ? "Preparing payment..."
+          : "Pay ₦5,000 with Paystack"}
+      </button>
+
+      {proMessage && (
+        <p
+          style={{
+            marginTop: 14,
+            fontWeight: 700,
+            color: "#e5484d",
+          }}
+        >
+          {proMessage}
+        </p>
+      )}
+    </div>
+  </div>
+)}
       {showSettings && (
         <div style={settingsStyles.overlay}>
           <div style={settingsStyles.panel}>
