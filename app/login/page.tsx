@@ -63,6 +63,7 @@ export default function LoginPage() {
         const accountType = data.user.user_metadata?.account_type;
 
         if (accountType === "seller") {
+          localStorage.setItem("last_active", Date.now().toString());
           router.push("/");
         } else {
           router.push("/");
