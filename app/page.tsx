@@ -1176,6 +1176,7 @@ if (authChecking) {
           )}
         </section>
 
+        {!isVerifiedSeller && (
         <section className="community clay">
           <div>
             <span className="mini-label">
@@ -1196,6 +1197,7 @@ if (authChecking) {
             Become a seller
           </button>
         </section>
+        )}
 
         <section className="pro-banner clay">
   <div className="pro-banner-copy">
