@@ -1199,7 +1199,7 @@ if (authChecking) {
         </section>
         )}
 
-        <section className="pro-banner clay">
+        <section className="pro-banner clay" style={{ marginTop: 48 }}>
   <div className="pro-banner-copy">
     <div className="pro-badge">
       <span>★</span>
