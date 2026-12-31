@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createSupabaseClient } from "@/lib/supabase-client";
 
 type Message = {
@@ -20,10 +21,12 @@ type Product = {
 };
 
 type Conversation = {
+  key: string;
   productId: string;
   otherUserId: string;
   otherUserName: string;
   productTitle: string;
+  isCurrentUserSeller: boolean;
   messages: Message[];
 };
 
@@ -33,9 +36,14 @@ export default function MessagesPage() {
   const [userId, setUserId] = useState<string | null>(null);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const selectedKeyRef = useRef<string | null>(null);
   const [newMessage, setNewMessage] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    selectedKeyRef.current = selectedKey;
+  }, [selectedKey]);
 
   const loadMessages = useCallback(async () => {
     const { data: userData } = await supabase.auth.getUser();
@@ -51,9 +59,7 @@ export default function MessagesPage() {
     const { data: messageData, error: messageError } = await supabase
       .from("messages")
       .select("*")
-      .or(
-        `sender_id.eq.${currentUserId},receiver_id.eq.${currentUserId}`
-      )
+      .or(`sender_id.eq.${currentUserId},receiver_id.eq.${currentUserId}`)
       .order("created_at", { ascending: true });
 
     if (messageError) {
@@ -62,7 +68,6 @@ export default function MessagesPage() {
     }
 
     const allMessages = (messageData ?? []) as Message[];
-
     const grouped: Record<string, Message[]> = {};
 
     for (const message of allMessages) {
@@ -71,7 +76,8 @@ export default function MessagesPage() {
           ? message.receiver_id
           : message.sender_id;
 
-      const key = `${message.product_id ?? "unknown"}-${otherUserId}`;
+      const productKey = message.product_id ?? "general";
+      const key = `${productKey}__${otherUserId}`;
 
       if (!grouped[key]) {
         grouped[key] = [];
@@ -88,14 +94,17 @@ export default function MessagesPage() {
       )
     );
 
-    const { data: productData } = await supabase
-      .from("products")
-      .select("id, title, seller_id, seller_name")
-      .in("id", productIds);
+    const products = new Map<string, Product>();
+    if (productIds.length > 0) {
+      const { data: productData } = await supabase
+        .from("products")
+        .select("id, title, seller_id, seller_name")
+        .in("id", productIds);
 
-    const products = new Map<string, Product>(
-      ((productData ?? []) as Product[]).map((product) => [product.id, product])
-    );
+      for (const product of (productData ?? []) as Product[]) {
+        products.set(product.id, product);
+      }
+    }
 
     const otherUserIds = Array.from(
       new Set(
@@ -113,46 +122,58 @@ export default function MessagesPage() {
           user_id: id,
         });
 
-        return [id, data ?? "User"] as const;
+        return [id, (data as string | null) ?? "User"] as const;
       })
     );
 
     const names = new Map(nameEntries);
 
-    const conversationList: Conversation[] = Object.entries(grouped).map(
-      ([key, conversationMessages]) => {
-        const productId = conversationMessages[0].product_id ?? "";
+    const conversationList: Conversation[] = Object.entries(grouped)
+      .map(([key, conversationMessages]) => {
+        const first = conversationMessages[0];
+        const productId = first.product_id ?? "";
         const otherUserId =
-          conversationMessages[0].sender_id === currentUserId
-            ? conversationMessages[0].receiver_id
-            : conversationMessages[0].sender_id;
+          first.sender_id === currentUserId
+            ? first.receiver_id
+            : first.sender_id;
 
         const product = products.get(productId);
-        const isSeller = product?.seller_id === currentUserId;
+        const isCurrentUserSeller = product?.seller_id === currentUserId;
 
-        const otherUserName = isSeller
+        const otherUserName = isCurrentUserSeller
           ? names.get(otherUserId) || "Buyer"
-          : product?.seller_name || "Seller";
+          : product?.seller_name || names.get(otherUserId) || "Seller";
 
         return {
+          key,
           productId,
           otherUserId,
           otherUserName,
           productTitle: product?.title || "Product chat",
+          isCurrentUserSeller,
           messages: conversationMessages,
         };
-      }
-    );
+      })
+      .sort((a, b) => {
+        const aTime = new Date(
+          a.messages[a.messages.length - 1]?.created_at ?? 0
+        ).getTime();
+        const bTime = new Date(
+          b.messages[b.messages.length - 1]?.created_at ?? 0
+        ).getTime();
+        return bTime - aTime;
+      });
 
     setConversations(conversationList);
 
-    if (!selectedKey && conversationList.length > 0) {
-      const firstConversation = conversationList[0];
-      setSelectedKey(
-        `${firstConversation.productId}-${firstConversation.otherUserId}`
-      );
+    if (
+      conversationList.length > 0 &&
+      (!selectedKeyRef.current ||
+        !conversationList.some((c) => c.key === selectedKeyRef.current))
+    ) {
+      setSelectedKey(conversationList[0].key);
     }
-  }, [supabase, selectedKey]);
+  }, [supabase]);
 
   useEffect(() => {
     loadMessages();
@@ -163,8 +184,7 @@ export default function MessagesPage() {
   }, [loadMessages]);
 
   const selectedConversation = conversations.find(
-    (conversation) =>
-      `${conversation.productId}-${conversation.otherUserId}` === selectedKey
+    (conversation) => conversation.key === selectedKey
   );
 
   async function handleSend() {
@@ -179,15 +199,15 @@ export default function MessagesPage() {
     setSending(true);
     setError(null);
 
-    const { error } = await supabase.from("messages").insert({
-      product_id: selectedConversation.productId,
+    const { error: insertError } = await supabase.from("messages").insert({
+      product_id: selectedConversation.productId || null,
       sender_id: userId,
       receiver_id: selectedConversation.otherUserId,
       body: newMessage.trim(),
     });
 
-    if (error) {
-      setError(error.message);
+    if (insertError) {
+      setError(insertError.message);
       setSending(false);
       return;
     }
@@ -206,9 +226,36 @@ export default function MessagesPage() {
         color: "var(--pm-text)",
       }}
     >
-      <h1>Messages</h1>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+          flexWrap: "wrap",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <Link
+            href="/"
+            style={{
+              padding: "8px 14px",
+              borderRadius: 999,
+              border: "1px solid var(--pm-border)",
+              background: "var(--pm-surface)",
+              color: "var(--pm-text)",
+              textDecoration: "none",
+              fontWeight: 600,
+              fontSize: 14,
+            }}
+          >
+            ← Back to homepage
+          </Link>
+          <h1 style={{ margin: 0 }}>Messages</h1>
+        </div>
+      </div>
 
-      {error && <p style={{ color: "#ef4444" }}>{error}</p>}
+      {error && <p style={{ color: "#ef4444", marginTop: 12 }}>{error}</p>}
 
       <div
         style={{
@@ -224,14 +271,13 @@ export default function MessagesPage() {
           {conversations.length === 0 && <p>No messages yet.</p>}
 
           {conversations.map((conversation) => {
-            const key = `${conversation.productId}-${conversation.otherUserId}`;
             const latestMessage =
               conversation.messages[conversation.messages.length - 1];
 
             return (
               <button
-                key={key}
-                onClick={() => setSelectedKey(key)}
+                key={conversation.key}
+                onClick={() => setSelectedKey(conversation.key)}
                 style={{
                   display: "block",
                   width: "100%",
@@ -241,7 +287,7 @@ export default function MessagesPage() {
                   borderRadius: 12,
                   border: "1px solid var(--pm-border)",
                   background:
-                    selectedKey === key
+                    selectedKey === conversation.key
                       ? "rgba(11, 158, 119, 0.12)"
                       : "var(--pm-surface)",
                   color: "var(--pm-text)",
@@ -280,12 +326,34 @@ export default function MessagesPage() {
                 style={{
                   padding: 16,
                   borderBottom: "1px solid var(--pm-border)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
                 }}
               >
-                <strong>{selectedConversation.otherUserName}</strong>
-                <p style={{ margin: "4px 0 0", fontSize: 13 }}>
-                  {selectedConversation.productTitle}
-                </p>
+                <div>
+                  <strong>{selectedConversation.otherUserName}</strong>
+                  <p style={{ margin: "4px 0 0", fontSize: 13 }}>
+                    {selectedConversation.productTitle}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setSelectedKey(null)}
+                  style={{
+                    padding: "6px 12px",
+                    borderRadius: 999,
+                    border: "1px solid var(--pm-border)",
+                    background: "var(--pm-bg)",
+                    color: "var(--pm-text)",
+                    fontSize: 13,
+                    cursor: "pointer",
+                  }}
+                >
+                  ← Close chat
+                </button>
               </div>
 
               <div
@@ -311,10 +379,13 @@ export default function MessagesPage() {
                         borderRadius: 18,
                         background: isMine ? "#0b9e77" : "var(--pm-bg)",
                         color: isMine ? "white" : "var(--pm-text)",
+                        border: isMine ? "none" : "1px solid var(--pm-border)",
                       }}
                     >
-                      <strong style={{ fontSize: 12, opacity: 0.8 }}>
-                        {isMine ? "You" : selectedConversation.otherUserName}
+                      <strong style={{ fontSize: 12, opacity: 0.85 }}>
+                        {isMine
+                          ? "You"
+                          : selectedConversation.otherUserName}
                       </strong>
 
                       <p style={{ margin: "4px 0 0" }}>
