@@ -20,6 +20,23 @@ type Product = {
   seller_name: string | null;
 };
 
+type EscrowOrder = {
+  id: string;
+  product_id: string;
+  buyer_id: string;
+  seller_id: string;
+  amount_kobo: number;
+  platform_fee_kobo: number;
+  seller_payout_kobo: number;
+  fee_percent: number;
+  status: "pending_payment" | "held" | "released" | "disputed" | "refunded";
+  seller_confirmed: boolean;
+  buyer_confirmed: boolean;
+  seller_confirmed_at: string | null;
+  buyer_confirmed_at: string | null;
+  released_at: string | null;
+};
+
 type Conversation = {
   key: string;
   productId: string;
@@ -29,6 +46,15 @@ type Conversation = {
   isCurrentUserSeller: boolean;
   messages: Message[];
 };
+
+function formatNairaFromKobo(amountKobo: number) {
+  const naira = Number(amountKobo || 0) / 100;
+  return new Intl.NumberFormat("en-NG", {
+    style: "currency",
+    currency: "NGN",
+    maximumFractionDigits: 0,
+  }).format(naira);
+}
 
 export default function MessagesPage() {
   const supabase = createSupabaseClient();
@@ -40,6 +66,12 @@ export default function MessagesPage() {
   const [newMessage, setNewMessage] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [escrowOrders, setEscrowOrders] = useState<EscrowOrder[]>([]);
+  const [confirmingOrderId, setConfirmingOrderId] = useState<string | null>(
+    null
+  );
+  const [handshakeNotice, setHandshakeNotice] = useState<string | null>(null);
 
   useEffect(() => {
     selectedKeyRef.current = selectedKey;
@@ -105,6 +137,14 @@ export default function MessagesPage() {
         products.set(product.id, product);
       }
     }
+
+    const { data: orderData } = await supabase
+      .from("escrow_orders")
+      .select("*")
+      .or(`buyer_id.eq.${currentUserId},seller_id.eq.${currentUserId}`)
+      .order("created_at", { ascending: false });
+
+    setEscrowOrders((orderData ?? []) as EscrowOrder[]);
 
     const otherUserIds = Array.from(
       new Set(
@@ -187,6 +227,79 @@ export default function MessagesPage() {
     (conversation) => conversation.key === selectedKey
   );
 
+  const activeOrder = selectedConversation
+    ? escrowOrders.find(
+        (order) =>
+          order.product_id === selectedConversation.productId &&
+          ((order.buyer_id === userId &&
+            order.seller_id === selectedConversation.otherUserId) ||
+            (order.seller_id === userId &&
+              order.buyer_id === selectedConversation.otherUserId))
+      )
+    : undefined;
+
+  async function handleHandshakeConfirm(order: EscrowOrder) {
+    if (!userId || confirmingOrderId) return;
+
+    const isSeller = order.seller_id === userId;
+    const actionLabel = isSeller
+      ? "Package Successfully Delivered"
+      : "Package Received Successfully";
+
+    const confirmed = window.confirm(
+      `Confirm "${actionLabel}"? This handshake is permanent and cannot be undone.`
+    );
+    if (!confirmed) return;
+
+    setConfirmingOrderId(order.id);
+    setError(null);
+    setHandshakeNotice(null);
+
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData.session?.access_token;
+
+      if (!accessToken) {
+        setError("Session expired. Please sign in again.");
+        return;
+      }
+
+      const res = await fetch("/api/escrow/confirm", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ orderId: order.id }),
+      });
+
+      const payload = await res.json();
+
+      if (!res.ok) {
+        setError(payload.error || "Could not complete handshake.");
+        return;
+      }
+
+      if (payload.status === "released") {
+        setHandshakeNotice(
+          `Handshake complete. ${formatNairaFromKobo(
+            payload.sellerPayoutKobo
+          )} was credited to the seller's wallet (15% platform fee deducted).`
+        );
+      } else {
+        setHandshakeNotice(
+          "Your confirmation is now locked. Funds remain held in PadiMarket escrow until both sides confirm."
+        );
+      }
+
+      await loadMessages();
+    } catch {
+      setError("Network error while confirming handshake.");
+    } finally {
+      setConfirmingOrderId(null);
+    }
+  }
+
   async function handleSend() {
     if (!userId || !selectedConversation) return;
     if (!newMessage.trim()) return;
@@ -216,6 +329,27 @@ export default function MessagesPage() {
     await loadMessages();
     setSending(false);
   }
+
+  const isCurrentUserSellerInOrder = activeOrder
+    ? activeOrder.seller_id === userId
+    : false;
+  const currentUserConfirmed = activeOrder
+    ? isCurrentUserSellerInOrder
+      ? activeOrder.seller_confirmed
+      : activeOrder.buyer_confirmed
+    : false;
+
+  const hoursSinceSellerConfirm = activeOrder?.seller_confirmed_at
+    ? (Date.now() - new Date(activeOrder.seller_confirmed_at).getTime()) /
+      (1000 * 60 * 60)
+    : 0;
+
+  const showBuyerReminder =
+    activeOrder?.status === "held" &&
+    activeOrder.seller_confirmed &&
+    !activeOrder.buyer_confirmed;
+
+  console.log({ userId, selectedConversation, escrowOrders, activeOrder });
 
   return (
     <main
@@ -256,6 +390,11 @@ export default function MessagesPage() {
       </div>
 
       {error && <p style={{ color: "#ef4444", marginTop: 12 }}>{error}</p>}
+      {handshakeNotice && (
+        <p style={{ color: "#0b9e77", marginTop: 12, fontWeight: 600 }}>
+          {handshakeNotice}
+        </p>
+      )}
 
       <div
         style={{
@@ -356,6 +495,107 @@ export default function MessagesPage() {
                 </button>
               </div>
 
+              {activeOrder && (
+                <div
+                  style={{
+                    position: "sticky",
+                    top: 0,
+                    zIndex: 5,
+                    padding: "12px 16px",
+                    borderBottom: "1px solid var(--pm-border)",
+                    background: "rgba(11, 158, 119, 0.08)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 8,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 12,
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <div style={{ fontSize: 13 }}>
+                      <strong>Escrow Handshake</strong> ·{" "}
+                      {formatNairaFromKobo(activeOrder.amount_kobo)} · Status:{" "}
+                      <strong>{activeOrder.status.toUpperCase()}</strong>
+                      <div style={{ fontSize: 12, opacity: 0.85, marginTop: 2 }}>
+                        Seller:{" "}
+                        {activeOrder.seller_confirmed ? "Confirmed" : "Pending"}
+                        {" · "}
+                        Buyer:{" "}
+                        {activeOrder.buyer_confirmed ? "Confirmed" : "Pending"}
+                        {" · 15% platform fee applies on release"}
+                      </div>
+                    </div>
+
+                    {activeOrder.status === "held" && (
+                      <button
+                        type="button"
+                        disabled={
+                          currentUserConfirmed ||
+                          confirmingOrderId === activeOrder.id
+                        }
+                        onClick={() => handleHandshakeConfirm(activeOrder)}
+                        style={{
+                          padding: "9px 14px",
+                          borderRadius: 999,
+                          border: 0,
+                          background: currentUserConfirmed
+                            ? "#64748b"
+                            : "#0b9e77",
+                          color: "white",
+                          fontWeight: 700,
+                          fontSize: 13,
+                          cursor: currentUserConfirmed
+                            ? "not-allowed"
+                            : "pointer",
+                        }}
+                      >
+                        {confirmingOrderId === activeOrder.id
+                          ? "Locking..."
+                          : currentUserConfirmed
+                            ? isCurrentUserSellerInOrder
+                              ? "✓ Delivery Confirmed (Locked)"
+                              : "✓ Receipt Confirmed (Locked)"
+                            : isCurrentUserSellerInOrder
+                              ? "Package Successfully Delivered"
+                              : "Package Received Successfully"}
+                      </button>
+                    )}
+                  </div>
+
+                  {showBuyerReminder && (
+                    <div
+                      style={{
+                        padding: "8px 12px",
+                        borderRadius: 10,
+                        background: "rgba(245, 158, 11, 0.16)",
+                        border: "1px solid rgba(245, 158, 11, 0.45)",
+                        fontSize: 12,
+                      }}
+                    >
+                      {isCurrentUserSellerInOrder
+                        ? `Waiting on buyer confirmation (${Math.floor(
+                            hoursSinceSellerConfirm
+                          )}h since delivery mark). Funds remain held in PadiMarket escrow until both sides confirm.`
+                        : hoursSinceSellerConfirm >= 24
+                          ? "Reminder: The seller marked this package as delivered over 24 hours ago. Please tap Package Received Successfully once verified, or raise a dispute if there is an issue."
+                          : "The seller marked this package as delivered. Please confirm Package Received Successfully once you have received it."}
+                    </div>
+                  )}
+
+                  <p style={{ margin: 0, fontSize: 11, opacity: 0.78 }}>
+                    PadiMarket does not handle product delivery. Agree on a
+                    pickup/delivery plan in chat first; refunds require a valid
+                    reason.
+                  </p>
+                </div>
+              )}
+
               <div
                 style={{
                   flex: 1,
@@ -383,9 +623,7 @@ export default function MessagesPage() {
                       }}
                     >
                       <strong style={{ fontSize: 12, opacity: 0.85 }}>
-                        {isMine
-                          ? "You"
-                          : selectedConversation.otherUserName}
+                        {isMine ? "You" : selectedConversation.otherUserName}
                       </strong>
 
                       <p style={{ margin: "4px 0 0" }}>
