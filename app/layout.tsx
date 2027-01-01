@@ -3,6 +3,7 @@ import "./globals.css";
 import { CartProvider } from "@/app/cart-context";
 import { ThemeProvider } from "@/context/ThemeContext";
 import type { Metadata, Viewport } from "next";
+import EscrowReminderPopup from "@/components/EscrowReminderPopup";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -35,7 +36,10 @@ export default function RootLayout({
     <html lang="en">
       <body className={`${inter.variable} ${plusJakartaSans.variable}`}>
         <ThemeProvider>
-          <CartProvider>{children}</CartProvider>
+          <CartProvider>
+            {children}
+            <EscrowReminderPopup />
+          </CartProvider>
         </ThemeProvider>
       </body>
     </html>
