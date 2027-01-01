@@ -16,6 +16,7 @@ type Message = {
 type Product = {
   id: string;
   title: string;
+  price: number | null;
   seller_id: string | null;
   seller_name: string | null;
 };
@@ -43,6 +44,7 @@ type Conversation = {
   otherUserId: string;
   otherUserName: string;
   productTitle: string;
+  productPrice: number | null;
   isCurrentUserSeller: boolean;
   messages: Message[];
 };
@@ -54,6 +56,14 @@ function formatNairaFromKobo(amountKobo: number) {
     currency: "NGN",
     maximumFractionDigits: 0,
   }).format(naira);
+}
+
+function formatNaira(amount: number) {
+  return new Intl.NumberFormat("en-NG", {
+    style: "currency",
+    currency: "NGN",
+    maximumFractionDigits: 0,
+  }).format(Number(amount || 0));
 }
 
 export default function MessagesPage() {
@@ -130,7 +140,7 @@ export default function MessagesPage() {
     if (productIds.length > 0) {
       const { data: productData } = await supabase
         .from("products")
-        .select("id, title, seller_id, seller_name")
+        .select("id, title, price, seller_id, seller_name")
         .in("id", productIds);
 
       for (const product of (productData ?? []) as Product[]) {
@@ -190,6 +200,7 @@ export default function MessagesPage() {
           otherUserId,
           otherUserName,
           productTitle: product?.title || "Product chat",
+          productPrice: product?.price ?? null,
           isCurrentUserSeller,
           messages: conversationMessages,
         };
@@ -284,7 +295,7 @@ export default function MessagesPage() {
         setHandshakeNotice(
           `Handshake complete. ${formatNairaFromKobo(
             payload.sellerPayoutKobo
-          )} was credited to the seller's wallet (15% platform fee deducted).`
+          )} was credited to the seller's wallet.`
         );
       } else {
         setHandshakeNotice(
@@ -349,7 +360,12 @@ export default function MessagesPage() {
     activeOrder.seller_confirmed &&
     !activeOrder.buyer_confirmed;
 
-  console.log({ userId, selectedConversation, escrowOrders, activeOrder });
+  const displayAmount =
+    selectedConversation?.productPrice != null
+      ? formatNaira(selectedConversation.productPrice)
+      : activeOrder
+        ? formatNairaFromKobo(activeOrder.amount_kobo)
+        : "";
 
   return (
     <main
@@ -519,16 +535,14 @@ export default function MessagesPage() {
                     }}
                   >
                     <div style={{ fontSize: 13 }}>
-                      <strong>Escrow Handshake</strong> ·{" "}
-                      {formatNairaFromKobo(activeOrder.amount_kobo)} · Status:{" "}
-                      <strong>{activeOrder.status.toUpperCase()}</strong>
+                      <strong>Escrow Handshake</strong> · {displayAmount} ·
+                      Status: <strong>{activeOrder.status.toUpperCase()}</strong>
                       <div style={{ fontSize: 12, opacity: 0.85, marginTop: 2 }}>
                         Seller:{" "}
                         {activeOrder.seller_confirmed ? "Confirmed" : "Pending"}
                         {" · "}
                         Buyer:{" "}
                         {activeOrder.buyer_confirmed ? "Confirmed" : "Pending"}
-                        {" · 15% platform fee applies on release"}
                       </div>
                     </div>
 
