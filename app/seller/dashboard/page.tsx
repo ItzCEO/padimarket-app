@@ -1,175 +1,250 @@
 "use client";
 
-
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { createSupabaseClient } from "@/lib/supabase-client";
 
-
-type Listing = {
-  id: string;
-  title: string;
-  price: number;
-  location?: string | null;
-  image_url?: string | null;
-  status?: string | null;
+type BankOption = {
+  name: string;
+  code: string;
 };
 
+type SavedBankAccount = {
+  bank_name: string;
+  bank_code: string;
+  account_number: string;
+  account_name: string;
+  recipient_code?: string;
+};
 
-export default function SellerDashboardPage() {
+function formatNaira(amount: number) {
+  return new Intl.NumberFormat("en-NG", {
+    style: "currency",
+    currency: "NGN",
+    maximumFractionDigits: 2,
+  }).format(Number(amount || 0));
+}
+
+export default function SellerWithdrawalsPage() {
   const router = useRouter();
-
+  const supabase = createSupabaseClient();
 
   const [loading, setLoading] = useState(true);
-  const [seller, setSeller] = useState<any>(null);
-  const [userName, setUserName] = useState("");
-  const [listings, setListings] = useState<Listing[]>([]);
-  const [markingSoldOut, setMarkingSoldOut] = useState<string | null>(null);
-  const [message, setMessage] = useState("");
-  const [isProUser, setIsProUser] = useState(false);
-const [proExpiresAt, setProExpiresAt] = useState<string | null>(null);
+  const [token, setToken] = useState<string | null>(null);
+  const [walletBalance, setWalletBalance] = useState(0);
+  const [savedAccount, setSavedAccount] = useState<SavedBankAccount | null>(null);
 
+  const [banks, setBanks] = useState<BankOption[]>([]);
+  const [selectedBankCode, setSelectedBankCode] = useState("");
+  const [accountNumber, setAccountNumber] = useState("");
+  const [savingBank, setSavingBank] = useState(false);
+
+  const [withdrawAmount, setWithdrawAmount] = useState("");
+  const [withdrawing, setWithdrawing] = useState(false);
+
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+
+  const loadWalletAndBank = useCallback(
+    async (accessToken: string) => {
+      const res = await fetch("/api/seller/bank-details", {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Could not load wallet details.");
+        return;
+      }
+
+      setWalletBalance(Number(data.walletBalance || 0));
+      setSavedAccount(data.bankAccount || null);
+
+      if (data.bankAccount) {
+        setSelectedBankCode(data.bankAccount.bank_code || "");
+        setAccountNumber(data.bankAccount.account_number || "");
+      }
+    },
+    []
+  );
 
   useEffect(() => {
-    const loadDashboard = async () => {
-      const supabase = createSupabaseClient();
-
-
+    const init = async () => {
       const {
         data: { session },
       } = await supabase.auth.getSession();
 
-
-      const token = session?.access_token;
-      const userId = session?.user?.id;
-
-
-      if (!token || !userId) {
+      const accessToken = session?.access_token;
+      if (!accessToken) {
         router.push("/login");
         return;
       }
 
+      setToken(accessToken);
 
-      const response = await fetch("/api/seller/me", {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
-
-
-      const data = await response.json();
-
-
-      if (!response.ok) {
-        router.push("/seller/verify");
-        return;
-      }
-
-
-      setSeller(data.seller);
-      setUserName(data.user?.email || "Seller");
-
-
-      const { data: products, error } = await supabase
-        .from("products")
-        .select("id, title, price, location, image_url, status")
-        .eq("seller_id", userId)
-        .order("created_at", { ascending: false });
-
-
-      if (error) {
-        console.error("Error loading seller listings:", error);
-      } else {
-        setListings(products || []);
-      }
       try {
-  const proResponse = await fetch("/api/pro/status", {
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-  });
+        await loadWalletAndBank(accessToken);
+      } catch {
+        setError("Network error while loading wallet details.");
+      }
 
-  const proData = await proResponse.json();
+      try {
+        const bankRes = await fetch("/api/banks");
+        const bankData = await bankRes.json();
+        const rawList = Array.isArray(bankData)
+          ? bankData
+          : bankData.banks || bankData.data || [];
 
-  if (proResponse.ok) {
-    setIsProUser(proData.isPro);
-    setProExpiresAt(proData.expires_at);
-  }
-} catch (proError) {
-  console.error("Could not check Pro status:", proError);
-}
+        const normalized: BankOption[] = rawList
+          .filter((b: any) => b?.name && b?.code)
+          .map((b: any) => ({ name: String(b.name), code: String(b.code) }));
 
+        setBanks(normalized);
+      } catch {
+        // Non-fatal: dropdown just stays empty if /api/banks fails
+      }
 
       setLoading(false);
     };
 
+    init();
+  }, [router, supabase, loadWalletAndBank]);
 
-    loadDashboard();
-  }, [router]);
+  async function handleSaveBank(e: React.FormEvent) {
+    e.preventDefault();
+    if (!token || savingBank) return;
 
+    const cleanAcc = accountNumber.trim();
+    if (!selectedBankCode || !/^\d{10}$/.test(cleanAcc)) {
+      setError("Select a bank and enter a valid 10-digit account number.");
+      return;
+    }
 
-  const markAsSoldOut = async (listingId: string) => {
-    const confirmed = window.confirm(
-      "Mark this item as sold out? This cannot be undone. You will need to create a new listing if you want to sell it again."
-    );
+    const bankName =
+      banks.find((b) => b.code === selectedBankCode)?.name || selectedBankCode;
 
-
-    if (!confirmed) return;
-
-
-    setMarkingSoldOut(listingId);
-    setMessage("");
-
+    setSavingBank(true);
+    setError(null);
+    setSuccess(null);
 
     try {
-      const supabase = createSupabaseClient();
+      const res = await fetch("/api/seller/bank-details", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          bankName,
+          bankCode: selectedBankCode,
+          accountNumber: cleanAcc,
+        }),
+      });
 
-
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-
-
-      const userId = session?.user?.id;
-
-
-      if (!userId) {
-        setMessage("Please sign in again.");
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Could not verify your bank account.");
         return;
       }
 
-
-      const { error } = await supabase
-        .from("products")
-        .update({ status: "sold_out" })
-        .eq("id", listingId)
-        .eq("seller_id", userId);
-
-
-      if (error) {
-        setMessage(error.message || "We could not mark this item as sold out.");
-        return;
-      }
-
-
-      setListings((currentListings) =>
-        currentListings.map((listing) =>
-          listing.id === listingId
-            ? { ...listing, status: "sold_out" }
-            : listing
-        )
+      setSavedAccount(data.bankAccount || null);
+      setSuccess(
+        data.message || "Bank details verified and saved successfully."
       );
-
-
-      setMessage("Item marked as sold out.");
     } catch {
-      setMessage("Something went wrong. Please try again.");
+      setError("Network error while verifying bank account.");
     } finally {
-      setMarkingSoldOut(null);
+      setSavingBank(false);
     }
+  }
+
+  async function handleWithdraw(e: React.FormEvent) {
+    e.preventDefault();
+    if (!token || withdrawing) return;
+
+    const amount = Number(withdrawAmount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setError("Enter a valid amount to withdraw.");
+      return;
+    }
+
+    if (amount > walletBalance) {
+      setError("Withdrawal amount exceeds your available wallet balance.");
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Withdraw ${formatNaira(amount)} to ${savedAccount?.account_name} (${
+        savedAccount?.bank_name
+      } · ${savedAccount?.account_number})?`
+    );
+    if (!confirmed) return;
+
+    setWithdrawing(true);
+    setError(null);
+    setSuccess(null);
+
+    try {
+      const res = await fetch("/api/seller/withdraw", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ amount }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Could not initiate withdrawal.");
+        return;
+      }
+
+      setWalletBalance(Number(data.walletBalance ?? walletBalance - amount));
+      setWithdrawAmount("");
+      setSuccess(
+        `Withdrawal of ${formatNaira(amount)} initiated! Reference: ${
+          data.reference
+        }`
+      );
+    } catch {
+      setError("Network error while initiating withdrawal.");
+    } finally {
+      setWithdrawing(false);
+    }
+  }
+
+  const card: React.CSSProperties = {
+    background: "var(--pm-surface)",
+    borderRadius: 20,
+    padding: 22,
+    boxShadow: "var(--pm-shadow)",
+    border: "1px solid var(--pm-border)",
   };
 
+  const pill: React.CSSProperties = {
+    display: "inline-block",
+    padding: "10px 16px",
+    borderRadius: 999,
+    fontWeight: 700,
+    fontSize: 13,
+    textDecoration: "none",
+  };
+
+  const inputStyle: React.CSSProperties = {
+    width: "100%",
+    padding: "12px 14px",
+    borderRadius: 12,
+    border: "1px solid var(--pm-border)",
+    background: "var(--pm-bg)",
+    color: "var(--pm-text)",
+    fontSize: 14,
+    marginTop: 6,
+    boxSizing: "border-box",
+  };
 
   if (loading) {
     return (
@@ -183,49 +258,10 @@ const [proExpiresAt, setProExpiresAt] = useState<string | null>(null);
           color: "var(--pm-muted)",
         }}
       >
-        Loading your seller dashboard...
+        Loading your wallet...
       </div>
     );
   }
-
-
-  const verificationStatus = seller?.verification_status || "pending";
-
-
-  const statusColors: Record<string, { background: string; color: string }> = {
-    approved: { background: "#e6f7ee", color: "#0f7a4d" },
-    needs_review: { background: "#fff6e0", color: "#a06b00" },
-    rejected: { background: "#ffe8e8", color: "#c0392b" },
-    pending: { background: "var(--pm-bg)", color: "var(--pm-muted)" },
-  };
-
-
-  const statusText: Record<string, string> = {
-    approved: "approved",
-    needs_review: "under review",
-    rejected: "rejected",
-    pending: "pending",
-  };
-
-
-  const card: React.CSSProperties = {
-    background: "var(--pm-surface)",
-    borderRadius: 20,
-    padding: 22,
-    boxShadow: "var(--pm-shadow)",
-    border: "1px solid var(--pm-border)",
-  };
-
-
-  const pill: React.CSSProperties = {
-    display: "inline-block",
-    padding: "10px 16px",
-    borderRadius: 999,
-    fontWeight: 700,
-    fontSize: 13,
-    textDecoration: "none",
-  };
-
 
   return (
     <div
@@ -245,7 +281,7 @@ const [proExpiresAt, setProExpiresAt] = useState<string | null>(null);
       >
         <div
           style={{
-            maxWidth: 1100,
+            maxWidth: 900,
             margin: "0 auto",
             display: "flex",
             alignItems: "center",
@@ -256,344 +292,245 @@ const [proExpiresAt, setProExpiresAt] = useState<string | null>(null);
         >
           <div>
             <h1 style={{ margin: 0, fontSize: 24, fontWeight: 800 }}>
-              Seller Dashboard
+              Wallet &amp; Withdrawals
             </h1>
-            <p style={{ margin: "4px 0 0", color: "var(--pm-muted)", fontSize: 14 }}>
-              PadiMarket Seller
+            <p
+              style={{
+                margin: "4px 0 0",
+                color: "var(--pm-muted)",
+                fontSize: 14,
+              }}
+            >
+              Link your Nigerian bank account and withdraw released escrow funds
             </p>
           </div>
 
-
-                   <nav
+          <Link
+            href="/seller/dashboard"
             style={{
-              display: "flex",
-              gap: 10,
-              flexWrap: "wrap",
-              alignItems: "center",
+              ...pill,
+              background: "var(--pm-bg)",
+              color: "var(--pm-text)",
+              border: "1px solid var(--pm-border)",
             }}
           >
-            <Link
-              href="/seller/orders"
-              style={{ ...pill, background: "var(--pm-bg)", color: "var(--pm-text)" }}
-            >
-              Orders
-            </Link>
-
-
-            <Link
-              href="/seller/withdrawals"
-              style={{ ...pill, background: "var(--pm-bg)", color: "var(--pm-text)" }}
-            >
-              Withdrawals
-            </Link>
-
-
-            <Link
-              href="/seller/boost"
-              style={{ ...pill, background: "var(--pm-bg)", color: "var(--pm-text)" }}
-            >
-              Boost
-            </Link>
-
-
-            <Link
-              href="/"
-              style={{
-                ...pill,
-                background: "var(--pm-bg)",
-                color: "var(--pm-text)",
-                border: "1px solid var(--pm-border)",
-              }}
-            >
-              ← Back to home
-            </Link>
-          </nav>
+            ← Back to dashboard
+          </Link>
         </div>
       </header>
 
-
       <main
         style={{
-          maxWidth: 1100,
+          maxWidth: 900,
           margin: "0 auto",
           padding: "28px 20px 60px",
-        }}
-      >
-        <div style={card}>
-          <p style={{ margin: 0, color: "var(--pm-muted)", fontSize: 14 }}>
-            Verification:{" "}
-            <strong style={{ color: "var(--pm-text)" }}>
-              {statusText[verificationStatus]}
-            </strong>
-          </p>
-          <div style={{ ...card, marginBottom: 20 }}>
-  {isProUser ? (
-    <>
-      <div
-        style={{
           display: "flex",
-          alignItems: "center",
-          gap: 10,
-          marginBottom: 8,
+          flexDirection: "column",
+          gap: 20,
         }}
       >
-        <span style={{ fontSize: 20 }}>★</span>
-        <strong style={{ fontSize: 18 }}>PadiMarket Pro active</strong>
-      </div>
-
-      <p
-        style={{
-          margin: 0,
-          color: "var(--pm-muted)",
-          fontSize: 14,
-          lineHeight: 1.6,
-        }}
-      >
-        You have access to Pro benefits, including 4 Boost credits monthly,
-        priority visibility, and a stronger seller profile.
-      </p>
-
-      {proExpiresAt && (
-        <p
-          style={{
-            margin: "10px 0 0",
-            color: "var(--pm-muted)",
-            fontSize: 13,
-          }}
-        >
-          Renews or expires on{" "}
-          {new Date(proExpiresAt).toLocaleDateString("en-NG", {
-            day: "numeric",
-            month: "long",
-            year: "numeric",
-          })}
-        </p>
-      )}
-    </>
-  ) : (
-    <>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 10,
-          marginBottom: 8,
-        }}
-      >
-        <span style={{ fontSize: 20 }}>★</span>
-        <strong style={{ fontSize: 18 }}>
-          Grow faster with PadiMarket Pro
-        </strong>
-      </div>
-
-      <p
-        style={{
-          margin: 0,
-          color: "var(--pm-muted)",
-          fontSize: 14,
-          lineHeight: 1.6,
-        }}
-      >
-        Get 4 Boost credits monthly, priority visibility, more listings, and a
-        stronger seller profile.
-      </p>
-
-      <Link
-        href="/"
-        style={{
-          ...pill,
-          marginTop: 16,
-          background: "#17d39a",
-          color: "#04231b",
-        }}
-      >
-        Upgrade for ₦5,000 / month
-      </Link>
-    </>
-  )}
-</div>
-
-
-          {verificationStatus === "approved" ? (
-            <p style={{ margin: "8px 0 0", fontSize: 15 }}>
-              You are a verified seller. Buyers see your verified badge.
-            </p>
-          ) : (
-            <p style={{ margin: "8px 0 0", fontSize: 15 }}>
-              Your seller verification is {statusText[verificationStatus]}.
-            </p>
-          )}
-        </div>
-
-
-        {message && (
+        {error && (
           <div
             style={{
-              marginTop: 20,
-              background: "var(--pm-surface)",
-              border: "1px solid var(--pm-border)",
-              borderRadius: 16,
-              padding: 16,
-              fontWeight: 700,
-              color: "#b7791f",
+              padding: "12px 16px",
+              borderRadius: 12,
+              background: "#ffe8e8",
+              color: "#c0392b",
+              fontSize: 14,
+              fontWeight: 600,
             }}
           >
-            {message}
+            {error}
           </div>
         )}
 
-
-        <section style={{ marginTop: 28 }}>
+        {success && (
           <div
             style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 12,
-              marginBottom: 16,
+              padding: "12px 16px",
+              borderRadius: 12,
+              background: "#e6f7ee",
+              color: "#0f7a4d",
+              fontSize: 14,
+              fontWeight: 600,
             }}
           >
-            <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800 }}>
-              My listings
-            </h2>
-
-
-            <Link
-             href="/sell"
-              style={{ ...pill, background: "#0b9e77", color: "#ffffff" }}
-            >
-              Add new listing
-            </Link>
+            {success}
           </div>
+        )}
 
+        {/* Wallet Balance Card */}
+        <section style={card}>
+          <p style={{ margin: 0, color: "var(--pm-muted)", fontSize: 14 }}>
+            Available Wallet Balance
+          </p>
+          <p
+            style={{
+              margin: "6px 0 0",
+              fontSize: 34,
+              fontWeight: 800,
+              color: "#0b9e77",
+            }}
+          >
+            {formatNaira(walletBalance)}
+          </p>
+          <p
+            style={{
+              margin: "8px 0 0",
+              fontSize: 12,
+              color: "var(--pm-muted)",
+            }}
+          >
+            A 15% platform fee is automatically deducted when escrow funds are
+            released to your wallet.
+          </p>
+        </section>
 
-          {listings.length === 0 ? (
-            <div style={card}>
-              <p style={{ margin: 0, color: "var(--pm-muted)" }}>
-                You have not listed any products yet.
-              </p>
+        {/* Link / Verify Bank Account */}
+        <section style={card}>
+          <h2 style={{ margin: "0 0 6px", fontSize: 18, fontWeight: 800 }}>
+            Payout Bank Account
+          </h2>
 
-
-              <Link
-                href="/seller/products"
-                style={{
-                  ...pill,
-                  background: "#0b9e77",
-                  color: "#ffffff",
-                  marginTop: 16,
-                }}
-              >
-                List your first item
-              </Link>
-            </div>
-          ) : (
+          {savedAccount && (
             <div
               style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))",
-                gap: 16,
+                marginTop: 12,
+                marginBottom: 16,
+                padding: 14,
+                borderRadius: 14,
+                background: "rgba(11, 158, 119, 0.08)",
+                border: "1px solid rgba(11, 158, 119, 0.25)",
+                fontSize: 14,
               }}
             >
-              {listings.map((listing) => {
-                const isSoldOut = listing.status === "sold_out";
-
-
-                return (
-                  <div key={listing.id} style={card}>
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "flex-start",
-                        gap: 12,
-                      }}
-                    >
-                      <h3
-                        style={{
-                          margin: 0,
-                          fontSize: 16,
-                          fontWeight: 800,
-                          lineHeight: 1.4,
-                        }}
-                      >
-                        {listing.title}
-                      </h3>
-
-
-                      {isSoldOut && (
-                        <span
-                          style={{
-                            padding: "6px 12px",
-                            borderRadius: 999,
-                            fontSize: 12,
-                            fontWeight: 800,
-                            background: "#ffe8e8",
-                            color: "#c0392b",
-                          }}
-                        >
-                          Sold out
-                        </span>
-                      )}
-                    </div>
-
-
-                    <p
-                      style={{
-                        margin: "10px 0 0",
-                        color: "var(--pm-muted)",
-                        fontSize: 14,
-                      }}
-                    >
-                      ₦{Number(listing.price || 0).toLocaleString("en-NG")}
-                      {listing.location ? ` · ${listing.location}` : ""}
-                    </p>
-
-
-                    <div
-                      style={{
-                        display: "flex",
-                        gap: 10,
-                        marginTop: 18,
-                        flexWrap: "wrap",
-                      }}
-                    >
-                      <Link
-                        href={`/product/${listing.id}`}
-                        style={{
-                          ...pill,
-                          background: "var(--pm-bg)",
-                          color: "var(--pm-text)",
-                        }}
-                      >
-                        View listing
-                      </Link>
-
-
-                      {!isSoldOut && (
-                        <button
-                          onClick={() => markAsSoldOut(listing.id)}
-                          disabled={markingSoldOut === listing.id}
-                          style={{
-                            ...pill,
-                            border: "none",
-                            background:
-                              markingSoldOut === listing.id ? "#6b7280" : "#c0392b",
-                            color: "#ffffff",
-                            cursor:
-                              markingSoldOut === listing.id ? "wait" : "pointer",
-                          }}
-                        >
-                          {markingSoldOut === listing.id
-                            ? "Marking..."
-                            : "Mark as sold out"}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+              <strong>Verified:</strong> {savedAccount.account_name}
+              <div style={{ fontSize: 13, opacity: 0.85, marginTop: 4 }}>
+                {savedAccount.bank_name} · {savedAccount.account_number}
+              </div>
             </div>
           )}
+
+          <form
+            onSubmit={handleSaveBank}
+            style={{ display: "flex", flexDirection: "column", gap: 14 }}
+          >
+            <div>
+              <label style={{ fontSize: 13, fontWeight: 700 }}>Bank</label>
+              <select
+                value={selectedBankCode}
+                onChange={(e) => setSelectedBankCode(e.target.value)}
+                required
+                style={inputStyle}
+              >
+                <option value="">Select your bank</option>
+                {banks.map((bank) => (
+                  <option key={bank.code} value={bank.code}>
+                    {bank.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label style={{ fontSize: 13, fontWeight: 700 }}>
+                Account Number (10 digits)
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={10}
+                placeholder="0123456789"
+                value={accountNumber}
+                onChange={(e) =>
+                  setAccountNumber(e.target.value.replace(/\D/g, ""))
+                }
+                required
+                style={inputStyle}
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingBank}
+              style={{
+                ...pill,
+                border: 0,
+                background: savingBank ? "#6b7280" : "#0b9e77",
+                color: "#ffffff",
+                cursor: savingBank ? "wait" : "pointer",
+                alignSelf: "flex-start",
+              }}
+            >
+              {savingBank
+                ? "Verifying with Paystack..."
+                : savedAccount
+                  ? "Update & Verify Bank Account"
+                  : "Verify & Save Bank Account"}
+            </button>
+          </form>
+        </section>
+
+        {/* Withdraw Funds */}
+        <section style={card}>
+          <h2 style={{ margin: "0 0 6px", fontSize: 18, fontWeight: 800 }}>
+            Withdraw Funds
+          </h2>
+          <p
+            style={{
+              margin: "0 0 14px",
+              fontSize: 13,
+              color: "var(--pm-muted)",
+            }}
+          >
+            Transfers are sent directly to your verified bank account via
+            Paystack.
+          </p>
+
+          <form
+            onSubmit={handleWithdraw}
+            style={{ display: "flex", flexDirection: "column", gap: 14 }}
+          >
+            <div>
+              <label style={{ fontSize: 13, fontWeight: 700 }}>
+                Amount (₦)
+              </label>
+              <input
+                type="number"
+                min="100"
+                step="any"
+                placeholder="e.g. 5000"
+                value={withdrawAmount}
+                onChange={(e) => setWithdrawAmount(e.target.value)}
+                required
+                disabled={!savedAccount || walletBalance <= 0}
+                style={inputStyle}
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={withdrawing || !savedAccount || walletBalance <= 0}
+              style={{
+                ...pill,
+                border: 0,
+                background:
+                  !savedAccount || walletBalance <= 0
+                    ? "#6b7280"
+                    : withdrawing
+                      ? "#6b7280"
+                      : "#0b9e77",
+                color: "#ffffff",
+                cursor:
+                  !savedAccount || walletBalance <= 0 || withdrawing
+                    ? "not-allowed"
+                    : "pointer",
+                alignSelf: "flex-start",
+              }}
+            >
+              {withdrawing ? "Processing withdrawal..." : "Withdraw to Bank"}
+            </button>
+          </form>
         </section>
       </main>
     </div>

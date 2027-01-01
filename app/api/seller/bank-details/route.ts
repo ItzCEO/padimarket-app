@@ -9,7 +9,7 @@ const supabaseAdmin = createClient(
 export async function GET(request: Request) {
   try {
     const authHeader = request.headers.get("authorization");
-    const token = authHeader?.replace("Bearer ", "");
+    const token = authHeader?.replace("Bearer ", "").trim();
 
     if (!token) {
       return NextResponse.json(
@@ -57,8 +57,16 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    const secretKey = process.env.PAYSTACK_SECRET_KEY;
+    if (!secretKey) {
+      return NextResponse.json(
+        { error: "PAYSTACK_SECRET_KEY is not configured." },
+        { status: 500 }
+      );
+    }
+
     const authHeader = request.headers.get("authorization");
-    const token = authHeader?.replace("Bearer ", "");
+    const token = authHeader?.replace("Bearer ", "").trim();
 
     if (!token) {
       return NextResponse.json(
@@ -79,29 +87,64 @@ export async function POST(request: Request) {
       );
     }
 
-    const { bankName, bankCode, accountNumber, accountName } =
-      await request.json();
+    const { bankName, bankCode, accountNumber } = await request.json();
 
-    if (!bankName || !bankCode || !accountNumber || !accountName) {
+    if (!bankName || !bankCode || !accountNumber) {
       return NextResponse.json(
-        { error: "All bank details are required." },
+        { error: "Bank name, bank code, and account number are required." },
         { status: 400 }
       );
     }
 
+    const cleanAccountNumber = String(accountNumber).trim();
+    if (!/^\d{10}$/.test(cleanAccountNumber)) {
+      return NextResponse.json(
+        { error: "Account number must be 10 digits." },
+        { status: 400 }
+      );
+    }
+
+    // 1. Resolve official account name with Paystack
+    const resolveResponse = await fetch(
+      `https://api.paystack.co/bank/resolve?account_number=${encodeURIComponent(
+        cleanAccountNumber
+      )}&bank_code=${encodeURIComponent(String(bankCode))}`,
+      {
+        headers: {
+          Authorization: `Bearer ${secretKey}`,
+        },
+      }
+    );
+
+    const resolveResult = await resolveResponse.json();
+
+    if (!resolveResponse.ok || !resolveResult.status) {
+      return NextResponse.json(
+        {
+          error:
+            resolveResult.message ||
+            "We could not verify that bank account number.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const verifiedAccountName: string = resolveResult.data.account_name;
+
+    // 2. Create Paystack transfer recipient
     const recipientResponse = await fetch(
       "https://api.paystack.co/transferrecipient",
       {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${process.env.PAYSTACK_SECRET_KEY}`,
+          Authorization: `Bearer ${secretKey}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
           type: "nuban",
-          name: accountName,
-          account_number: accountNumber,
-          bank_code: bankCode,
+          name: verifiedAccountName,
+          account_number: cleanAccountNumber,
+          bank_code: String(bankCode),
           currency: "NGN",
         }),
       }
@@ -109,7 +152,7 @@ export async function POST(request: Request) {
 
     const recipientResult = await recipientResponse.json();
 
-    if (!recipientResult.status) {
+    if (!recipientResponse.ok || !recipientResult.status) {
       return NextResponse.json(
         {
           error:
@@ -120,24 +163,27 @@ export async function POST(request: Request) {
       );
     }
 
-    const recipientCode = recipientResult.data.recipient_code;
+    const recipientCode: string = recipientResult.data.recipient_code;
 
-    const { error } = await supabaseAdmin
+    // 3. Save verified bank details
+    const { data: savedAccount, error } = await supabaseAdmin
       .from("seller_bank_accounts")
       .upsert(
         {
           user_id: user.id,
-          bank_name: bankName,
-          bank_code: bankCode,
-          account_number: accountNumber,
-          account_name: accountName,
+          bank_name: String(bankName),
+          bank_code: String(bankCode),
+          account_number: cleanAccountNumber,
+          account_name: verifiedAccountName,
           recipient_code: recipientCode,
           updated_at: new Date().toISOString(),
         },
         {
           onConflict: "user_id",
         }
-      );
+      )
+      .select("*")
+      .single();
 
     if (error) {
       console.error("Bank details database error:", error);
@@ -148,7 +194,8 @@ export async function POST(request: Request) {
     }
 
     return NextResponse.json({
-      message: "Bank details saved successfully.",
+      message: "Bank details verified and saved successfully.",
+      bankAccount: savedAccount,
     });
   } catch (error) {
     console.error("Save bank details error:", error);
