@@ -1,16 +1,13 @@
 "use client";
 
-
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { createSupabaseClient } from "@/lib/supabase-client";
-
 
 type Bank = {
   name: string;
   code: string;
 };
-
 
 type WalletTransaction = {
   id: string;
@@ -21,7 +18,6 @@ type WalletTransaction = {
   created_at: string;
 };
 
-
 export default function WithdrawalsPage() {
   const [banks, setBanks] = useState<Bank[]>([]);
   const [accountNumber, setAccountNumber] = useState("");
@@ -31,19 +27,16 @@ export default function WithdrawalsPage() {
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
 
-
   const [savedBank, setSavedBank] = useState<any>(null);
   const [walletBalance, setWalletBalance] = useState(0);
   const [withdrawAmount, setWithdrawAmount] = useState("");
   const [withdrawing, setWithdrawing] = useState(false);
   const [walletHistory, setWalletHistory] = useState<WalletTransaction[]>([]);
 
-
   useEffect(() => {
     const loadBanks = async () => {
       const response = await fetch("/api/banks");
       const data = await response.json();
-
 
       if (response.ok) {
         const uniqueBanks = (data.banks || []).filter(
@@ -53,28 +46,22 @@ export default function WithdrawalsPage() {
             ) === index
         );
 
-
         setBanks(uniqueBanks);
       } else {
         setMessage(data.error || "Unable to load banks.");
       }
     };
 
-
     const loadSavedBank = async () => {
       const supabase = createSupabaseClient();
-
 
       const {
         data: { session },
       } = await supabase.auth.getSession();
 
-
       const token = session?.access_token;
 
-
       if (!token) return;
-
 
       const response = await fetch("/api/seller/bank-details", {
         headers: {
@@ -82,16 +69,13 @@ export default function WithdrawalsPage() {
         },
       });
 
-
       const data = await response.json();
-
 
       if (response.ok) {
         setSavedBank(data.bankAccount);
         setWalletBalance(data.walletBalance || 0);
       }
     };
-
 
     const loadWalletHistory = async () => {
       const supabase = createSupabaseClient();
@@ -120,20 +104,16 @@ export default function WithdrawalsPage() {
     loadWalletHistory();
   }, []);
 
-
   const verifyAccount = async () => {
     setMessage("");
     setAccountName("");
-
 
     if (!accountNumber || !bankCode) {
       setMessage("Enter your account number and select your bank.");
       return;
     }
 
-
     setVerifying(true);
-
 
     try {
       const response = await fetch("/api/bank/resolve", {
@@ -147,15 +127,12 @@ export default function WithdrawalsPage() {
         }),
       });
 
-
       const data = await response.json();
-
 
       if (!response.ok) {
         setMessage(data.error || "We could not verify this account.");
         return;
       }
-
 
       setAccountName(data.accountName);
       setMessage("Account verified successfully.");
@@ -166,38 +143,39 @@ export default function WithdrawalsPage() {
     }
   };
 
-
   const saveBankDetails = async () => {
     if (!accountName) {
       setMessage("Verify your account before saving.");
       return;
     }
 
-
     setSaving(true);
     setMessage("");
 
-
     try {
       const supabase = createSupabaseClient();
-
 
       const {
         data: { session },
       } = await supabase.auth.getSession();
 
-
       const token = session?.access_token;
-
 
       if (!token) {
         setMessage("Please sign in again.");
         return;
       }
 
-
       const selectedBank = banks.find((bank) => bank.code === bankCode);
+      const bankLabel = selectedBank?.name || bankCode;
 
+      const confirmed = window.confirm(
+        `Lock ${bankLabel} (${accountNumber} · ${accountName}) as your payout account? Once saved, you will need PadiMarket support to change it.`
+      );
+      if (!confirmed) {
+        setSaving(false);
+        return;
+      }
 
       const response = await fetch("/api/seller/bank-details", {
         method: "POST",
@@ -213,18 +191,25 @@ export default function WithdrawalsPage() {
         }),
       });
 
-
       const data = await response.json();
 
+      if (response.status === 409) {
+        if (data.bankAccount) {
+          setSavedBank(data.bankAccount);
+        }
+        setMessage(
+          data.error ||
+            "Your payout bank account is verified and locked. Contact PadiMarket support to change it."
+        );
+        return;
+      }
 
       if (!response.ok) {
         setMessage(data.error || "We could not save your bank details.");
         return;
       }
 
-
       setMessage("Bank details saved successfully.");
-
 
       const savedResponse = await fetch("/api/seller/bank-details", {
         headers: {
@@ -232,9 +217,7 @@ export default function WithdrawalsPage() {
         },
       });
 
-
       const savedData = await savedResponse.json();
-
 
       if (savedResponse.ok) {
         setSavedBank(savedData.bankAccount);
@@ -247,14 +230,11 @@ export default function WithdrawalsPage() {
     }
   };
 
-
   const withdrawFunds = async () => {
     setMessage("");
     setWithdrawing(true);
 
-
     const amount = Number(withdrawAmount);
-
 
     if (!amount || amount < 1000) {
       setMessage("Minimum withdrawal is ₦1,000.");
@@ -262,31 +242,25 @@ export default function WithdrawalsPage() {
       return;
     }
 
-
     if (amount > walletBalance) {
       setMessage("Insufficient funds.");
       setWithdrawing(false);
       return;
     }
 
-
     try {
       const supabase = createSupabaseClient();
-
 
       const {
         data: { session },
       } = await supabase.auth.getSession();
 
-
       const token = session?.access_token;
-
 
       if (!token) {
         setMessage("Please sign in again.");
         return;
       }
-
 
       const response = await fetch("/api/seller/withdraw", {
         method: "POST",
@@ -299,22 +273,18 @@ export default function WithdrawalsPage() {
         }),
       });
 
-
       const data = await response.json();
-
 
       if (!response.ok) {
         setMessage(data.error || "We could not process this withdrawal.");
         return;
       }
 
-
       setMessage(
         `Withdrawal of ₦${Number(data.amount).toLocaleString(
           "en-NG"
         )} is being sent to your bank.`
       );
-
 
       setWalletBalance(data.newBalance);
       setWithdrawAmount("");
@@ -325,7 +295,6 @@ export default function WithdrawalsPage() {
     }
   };
 
-
   const inputStyle: React.CSSProperties = {
     width: "100%",
     padding: "12px 14px",
@@ -335,7 +304,6 @@ export default function WithdrawalsPage() {
     color: "var(--pm-text)",
   };
 
-
   const card: React.CSSProperties = {
     background: "var(--pm-surface)",
     borderRadius: 20,
@@ -343,7 +311,6 @@ export default function WithdrawalsPage() {
     border: "1px solid var(--pm-border)",
     boxShadow: "var(--pm-shadow)",
   };
-
 
   return (
     <div
@@ -370,11 +337,16 @@ export default function WithdrawalsPage() {
           <h1 style={{ margin: 0, fontSize: 24, fontWeight: 800 }}>
             Withdrawals
           </h1>
-          <p style={{ margin: "4px 0 0", color: "var(--pm-muted)", fontSize: 14 }}>
+          <p
+            style={{
+              margin: "4px 0 0",
+              color: "var(--pm-muted)",
+              fontSize: 14,
+            }}
+          >
             Manage your wallet and payout account
           </p>
         </div>
-
 
         <div
           style={{
@@ -416,7 +388,6 @@ export default function WithdrawalsPage() {
         </div>
       </header>
 
-
       <main
         style={{
           maxWidth: 900,
@@ -442,13 +413,11 @@ export default function WithdrawalsPage() {
           </div>
         )}
 
-
         {/* Wallet */}
         <div style={card}>
           <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800 }}>
             My Wallet
           </h2>
-
 
           <div
             style={{
@@ -474,7 +443,6 @@ export default function WithdrawalsPage() {
               </p>
             </div>
 
-
             <div
               style={{
                 background: "var(--pm-bg)",
@@ -490,7 +458,6 @@ export default function WithdrawalsPage() {
                 ₦0.00
               </p>
             </div>
-
 
             <div
               style={{
@@ -510,13 +477,11 @@ export default function WithdrawalsPage() {
           </div>
         </div>
 
-
         {/* Wallet history */}
         <div style={card}>
           <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800 }}>
             Wallet history
           </h2>
-
 
           {walletHistory.length === 0 ? (
             <p style={{ margin: "12px 0 0", color: "var(--pm-muted)" }}>
@@ -553,7 +518,8 @@ export default function WithdrawalsPage() {
                         color: "var(--pm-muted)",
                       }}
                     >
-                      {new Date(item.created_at).toLocaleString()} · {item.status}
+                      {new Date(item.created_at).toLocaleString()} ·{" "}
+                      {item.status}
                     </p>
                   </div>
 
@@ -580,7 +546,6 @@ export default function WithdrawalsPage() {
           )}
         </div>
 
-
         {/* Saved bank + withdrawal */}
         {savedBank && (
           <div style={card}>
@@ -588,42 +553,69 @@ export default function WithdrawalsPage() {
               Your payout account
             </h2>
 
+            <p
+              style={{
+                margin: "10px 0 0",
+                fontSize: 13,
+                fontWeight: 700,
+                color: "#0f7a4d",
+              }}
+            >
+              Verified &amp; locked
+            </p>
 
             <p style={{ margin: "12px 0 0", fontSize: 15 }}>
               <strong>{savedBank.bank_name}</strong>
             </p>
 
-
             <p style={{ margin: "4px 0 0", fontSize: 15 }}>
               {savedBank.account_number} · {savedBank.account_name}
             </p>
 
-
-            <p style={{ margin: "12px 0 0", color: "var(--pm-muted)", fontSize: 13 }}>
-              This is the account that receives money from your PadiMarket wallet.
+            <p
+              style={{
+                margin: "12px 0 0",
+                color: "var(--pm-muted)",
+                fontSize: 13,
+              }}
+            >
+              This is the account that receives money from your PadiMarket
+              wallet.
             </p>
 
+            <p
+              style={{
+                margin: "6px 0 0",
+                color: "var(--pm-muted)",
+                fontSize: 12,
+              }}
+            >
+              Need to switch banks? Contact PadiMarket support to request an
+              unlock.
+            </p>
 
             <div style={{ marginTop: 20 }}>
-              <p style={{ margin: "0 0 10px", color: "var(--pm-muted)", fontSize: 13 }}>
+              <p
+                style={{
+                  margin: "0 0 10px",
+                  color: "var(--pm-muted)",
+                  fontSize: 13,
+                }}
+              >
                 Available balance: ₦
                 {Number(walletBalance).toLocaleString("en-NG")}
               </p>
 
-
               <label style={{ fontWeight: 700, fontSize: 14 }}>
                 Withdraw amount
               </label>
-
 
               <input
                 value={withdrawAmount}
                 onChange={(event) => {
                   const value = event.target.value.replace(/\D/g, "");
 
-
                   setWithdrawAmount(value);
-
 
                   if (message === "Insufficient funds.") {
                     setMessage("");
@@ -633,7 +625,6 @@ export default function WithdrawalsPage() {
                 inputMode="numeric"
                 style={{ ...inputStyle, marginTop: 8 }}
               />
-
 
               <button
                 onClick={withdrawFunds}
@@ -660,7 +651,6 @@ export default function WithdrawalsPage() {
           </div>
         )}
 
-
         {/* Add bank details — hidden after saving */}
         {!savedBank && (
           <div style={card}>
@@ -668,12 +658,16 @@ export default function WithdrawalsPage() {
               Personal Bank Details
             </h2>
 
-
-            <p style={{ color: "var(--pm-muted)", fontSize: 14, marginTop: 8 }}>
-              Enter your account number and select your bank. We will confirm the
-              account name before saving.
+            <p
+              style={{
+                color: "var(--pm-muted)",
+                fontSize: 14,
+                marginTop: 8,
+              }}
+            >
+              Enter your account number and select your bank. We will confirm
+              the account name before saving.
             </p>
-
 
             <p
               style={{
@@ -690,7 +684,6 @@ export default function WithdrawalsPage() {
               Please make sure the account belongs to you before saving.
             </p>
 
-
             <div
               style={{
                 display: "grid",
@@ -702,7 +695,6 @@ export default function WithdrawalsPage() {
                 <label style={{ fontWeight: 700, fontSize: 14 }}>
                   Account number
                 </label>
-
 
                 <input
                   value={accountNumber}
@@ -717,12 +709,10 @@ export default function WithdrawalsPage() {
                 />
               </div>
 
-
               <div>
                 <label style={{ fontWeight: 700, fontSize: 14 }}>
                   Select bank
                 </label>
-
 
                 <select
                   value={bankCode}
@@ -741,7 +731,6 @@ export default function WithdrawalsPage() {
                 </select>
               </div>
 
-
               <button
                 onClick={verifyAccount}
                 disabled={verifying}
@@ -758,7 +747,6 @@ export default function WithdrawalsPage() {
                 {verifying ? "Verifying account..." : "Verify account"}
               </button>
 
-
               {accountName && (
                 <div
                   style={{
@@ -768,15 +756,26 @@ export default function WithdrawalsPage() {
                     padding: 16,
                   }}
                 >
-                  <p style={{ margin: 0, color: "var(--pm-muted)", fontSize: 13 }}>
+                  <p
+                    style={{
+                      margin: 0,
+                      color: "var(--pm-muted)",
+                      fontSize: 13,
+                    }}
+                  >
                     Account name
                   </p>
-                  <p style={{ margin: "6px 0 0", fontWeight: 800, fontSize: 18 }}>
+                  <p
+                    style={{
+                      margin: "6px 0 0",
+                      fontWeight: 800,
+                      fontSize: 18,
+                    }}
+                  >
                     {accountName}
                   </p>
                 </div>
               )}
-
 
               <button
                 onClick={saveBankDetails}
