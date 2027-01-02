@@ -34,13 +34,13 @@ export async function GET(request: Request) {
       .from("seller_bank_accounts")
       .select("*")
       .eq("user_id", user.id)
-      .single();
+      .maybeSingle();
 
     const { data: seller } = await supabaseAdmin
       .from("sellers")
       .select("wallet_balance")
       .eq("user_id", user.id)
-      .single();
+      .maybeSingle();
 
     return NextResponse.json({
       bankAccount: bankAccount || null,
@@ -101,6 +101,32 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: "Account number must be 10 digits." },
         { status: 400 }
+      );
+    }
+
+    // 0. Lock check: prevent overwriting an already-saved bank account
+    const { data: existingAccount, error: existingError } = await supabaseAdmin
+      .from("seller_bank_accounts")
+      .select("id, bank_name, bank_code, account_number, account_name")
+      .eq("user_id", user.id)
+      .maybeSingle();
+
+    if (existingError) {
+      console.error("Existing bank check error:", existingError);
+      return NextResponse.json(
+        { error: "Could not verify current bank account status." },
+        { status: 500 }
+      );
+    }
+
+    if (existingAccount?.id) {
+      return NextResponse.json(
+        {
+          error:
+            "Your payout bank account is verified and locked. Contact PadiMarket support to change it.",
+          bankAccount: existingAccount,
+        },
+        { status: 409 }
       );
     }
 
