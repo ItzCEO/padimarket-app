@@ -46,30 +46,37 @@ export default function SellerWithdrawalsPage() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  const loadWalletAndBank = useCallback(
-    async (accessToken: string) => {
-      const res = await fetch("/api/seller/bank-details", {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      });
+  // Auto-hide popup messages after 4 seconds
+  useEffect(() => {
+    if (!error && !success) return;
+    const timer = setTimeout(() => {
+      setError(null);
+      setSuccess(null);
+    }, 4000);
+    return () => clearTimeout(timer);
+  }, [error, success]);
 
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Could not load wallet details.");
-        return;
-      }
+  const loadWalletAndBank = useCallback(async (accessToken: string) => {
+    const res = await fetch("/api/seller/bank-details", {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
 
-      setWalletBalance(Number(data.walletBalance || 0));
-      setSavedAccount(data.bankAccount || null);
+    const data = await res.json();
+    if (!res.ok) {
+      setError(data.error || "Could not load wallet details.");
+      return;
+    }
 
-      if (data.bankAccount) {
-        setSelectedBankCode(data.bankAccount.bank_code || "");
-        setAccountNumber(data.bankAccount.account_number || "");
-      }
-    },
-    []
-  );
+    setWalletBalance(Number(data.walletBalance || 0));
+    setSavedAccount(data.bankAccount || null);
+
+    if (data.bankAccount) {
+      setSelectedBankCode(data.bankAccount.bank_code || "");
+      setAccountNumber(data.bankAccount.account_number || "");
+    }
+  }, []);
 
   useEffect(() => {
     const init = async () => {
@@ -126,6 +133,11 @@ export default function SellerWithdrawalsPage() {
     const bankName =
       banks.find((b) => b.code === selectedBankCode)?.name || selectedBankCode;
 
+    const confirmed = window.confirm(
+      `Lock ${bankName} (${cleanAcc}) as your payout account? Once verified and saved, you will need PadiMarket support to change it.`
+    );
+    if (!confirmed) return;
+
     setSavingBank(true);
     setError(null);
     setSuccess(null);
@@ -145,6 +157,18 @@ export default function SellerWithdrawalsPage() {
       });
 
       const data = await res.json();
+
+      if (res.status === 409) {
+        if (data.bankAccount) {
+          setSavedAccount(data.bankAccount);
+        }
+        setError(
+          data.error ||
+            "Your payout bank account is verified and locked. Contact PadiMarket support to change it."
+        );
+        return;
+      }
+
       if (!res.ok) {
         setError(data.error || "Could not verify your bank account.");
         return;
@@ -272,6 +296,29 @@ export default function SellerWithdrawalsPage() {
         fontFamily: "Plus Jakarta Sans, Arial, sans-serif",
       }}
     >
+      {/* Popup toast notification (auto-hides after 4 seconds) */}
+      {(error || success) && (
+        <div
+          role="status"
+          style={{
+            position: "fixed",
+            top: 20,
+            right: 20,
+            zIndex: 50,
+            maxWidth: 420,
+            padding: "14px 18px",
+            borderRadius: 14,
+            fontSize: 14,
+            fontWeight: 700,
+            color: error ? "#c0392b" : "#0f7a4d",
+            background: error ? "#ffe8e8" : "#e6f7ee",
+            boxShadow: "0 12px 30px rgba(0, 0, 0, 0.2)",
+          }}
+        >
+          {error || success}
+        </div>
+      )}
+
       <header
         style={{
           background: "var(--pm-surface)",
@@ -329,36 +376,6 @@ export default function SellerWithdrawalsPage() {
           gap: 20,
         }}
       >
-        {error && (
-          <div
-            style={{
-              padding: "12px 16px",
-              borderRadius: 12,
-              background: "#ffe8e8",
-              color: "#c0392b",
-              fontSize: 14,
-              fontWeight: 600,
-            }}
-          >
-            {error}
-          </div>
-        )}
-
-        {success && (
-          <div
-            style={{
-              padding: "12px 16px",
-              borderRadius: 12,
-              background: "#e6f7ee",
-              color: "#0f7a4d",
-              fontSize: 14,
-              fontWeight: 600,
-            }}
-          >
-            {success}
-          </div>
-        )}
-
         {/* Wallet Balance Card */}
         <section style={card}>
           <p style={{ margin: 0, color: "var(--pm-muted)", fontSize: 14 }}>
@@ -392,11 +409,10 @@ export default function SellerWithdrawalsPage() {
             Payout Bank Account
           </h2>
 
-          {savedAccount && (
+          {savedAccount ? (
             <div
               style={{
                 marginTop: 12,
-                marginBottom: 16,
                 padding: 14,
                 borderRadius: 14,
                 background: "rgba(11, 158, 119, 0.08)",
@@ -404,71 +420,79 @@ export default function SellerWithdrawalsPage() {
                 fontSize: 14,
               }}
             >
-              <strong>Verified:</strong> {savedAccount.account_name}
+              <strong>Verified &amp; Locked:</strong> {savedAccount.account_name}
               <div style={{ fontSize: 13, opacity: 0.85, marginTop: 4 }}>
                 {savedAccount.bank_name} · {savedAccount.account_number}
               </div>
-            </div>
-          )}
-
-          <form
-            onSubmit={handleSaveBank}
-            style={{ display: "flex", flexDirection: "column", gap: 14 }}
-          >
-            <div>
-              <label style={{ fontSize: 13, fontWeight: 700 }}>Bank</label>
-              <select
-                value={selectedBankCode}
-                onChange={(e) => setSelectedBankCode(e.target.value)}
-                required
-                style={inputStyle}
+              <p
+                style={{
+                  margin: "10px 0 0",
+                  fontSize: 12,
+                  color: "var(--pm-muted)",
+                }}
               >
-                <option value="">Select your bank</option>
-                {banks.map((bank) => (
-                  <option key={bank.code} value={bank.code}>
-                    {bank.name}
-                  </option>
-                ))}
-              </select>
+                Payout accounts cannot be edited once verified. Contact
+                PadiMarket support to request a change.
+              </p>
             </div>
-
-            <div>
-              <label style={{ fontSize: 13, fontWeight: 700 }}>
-                Account Number (10 digits)
-              </label>
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={10}
-                placeholder="0123456789"
-                value={accountNumber}
-                onChange={(e) =>
-                  setAccountNumber(e.target.value.replace(/\D/g, ""))
-                }
-                required
-                style={inputStyle}
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={savingBank}
-              style={{
-                ...pill,
-                border: 0,
-                background: savingBank ? "#6b7280" : "#0b9e77",
-                color: "#ffffff",
-                cursor: savingBank ? "wait" : "pointer",
-                alignSelf: "flex-start",
-              }}
+          ) : (
+            <form
+              onSubmit={handleSaveBank}
+              style={{ display: "flex", flexDirection: "column", gap: 14 }}
             >
-              {savingBank
-                ? "Verifying with Paystack..."
-                : savedAccount
-                  ? "Update & Verify Bank Account"
+              <div>
+                <label style={{ fontSize: 13, fontWeight: 700 }}>Bank</label>
+                <select
+                  value={selectedBankCode}
+                  onChange={(e) => setSelectedBankCode(e.target.value)}
+                  required
+                  style={inputStyle}
+                >
+                  <option value="">Select your bank</option>
+                  {banks.map((bank) => (
+                    <option key={bank.code} value={bank.code}>
+                      {bank.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label style={{ fontSize: 13, fontWeight: 700 }}>
+                  Account Number (10 digits)
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={10}
+                  placeholder="0123456789"
+                  value={accountNumber}
+                  onChange={(e) =>
+                    setAccountNumber(e.target.value.replace(/\D/g, ""))
+                  }
+                  required
+                  style={inputStyle}
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingBank}
+                style={{
+                  ...pill,
+                  border: 0,
+                  background: savingBank ? "#6b7280" : "#0b9e77",
+                  color: "#ffffff",
+                  cursor: savingBank ? "wait" : "pointer",
+                  alignSelf: "flex-start",
+                }}
+              >
+                {savingBank
+                  ? "Verifying with Paystack..."
                   : "Verify & Save Bank Account"}
-            </button>
-          </form>
+              </button>
+            </form>
+          )}
         </section>
 
         {/* Withdraw Funds */}
